@@ -4,6 +4,13 @@ All notable changes to `n8n-nodes-job-boards` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-12
+
+### Security & CI
+- Hardened GitHub Actions workflows (`ci.yml`, `publish.yml`) with immutable commit-SHA action pinning, deny-by-default `permissions: {}`, `persist-credentials: false`, and job timeouts.
+- Added automated npm OIDC Trusted Publishing (`publish.yml` with `--provenance`, zero long-lived `NPM_TOKEN` secrets) and Dependabot monitoring for GitHub Actions and npm devDependencies.
+- Updated `engines.node` requirement to `>=24.0.0`.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added

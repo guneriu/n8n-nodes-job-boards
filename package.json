@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-job-boards",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "n8n community nodes for public Greenhouse and Ashby job board APIs (no credentials required)",
   "keywords": [
     "n8n-community-node-package",
@@ -25,6 +25,10 @@
   },
   "engines": {
     "node": ">=24.0.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "files": [
     "dist"
