@@ -54,11 +54,36 @@ const sampleRawJobs: GreenhouseJob[] = [
 		title: 'Backend Engineer',
 		location: { name: 'London, UK' },
 		departments: [{ id: 11, name: 'Core Engineering' }],
-		offices: [{ id: 300, name: 'Remote - UK', location: 'London, UK' }],
+		offices: [{ id: 300, name: 'Remote - UK', location: 'Manchester, UK' }],
 		absolute_url: 'https://boards.greenhouse.io/grafanalabs/jobs/1003',
 		first_published: null,
 		updated_at: null,
-		content: '<p>Scale Go microservices and high-throughput ingestion.</p>',
+		content: '<p>Scale Go microservices and high-throughput ingestion. Intern mentoring welcome.</p>',
+	},
+];
+
+const mozillaRawJobs: GreenhouseJob[] = [
+	{
+		id: 1001, // Intentionally collides numerically with grafanalabs job 1001
+		title: 'Principal Security Engineer',
+		location: { name: 'Remote - Europe' },
+		departments: [{ id: 30, name: 'Security' }],
+		offices: [{ id: 400, name: 'Berlin Office', location: 'Berlin, Germany' }],
+		absolute_url: 'https://boards.greenhouse.io/mozilla/jobs/1001',
+		first_published: '2026-12-01T10:00:00Z',
+		updated_at: '2026-12-01T10:00:00Z',
+		content: '<p>Lead Firefox security architecture and Rust sandboxing.</p>',
+	},
+	{
+		id: 2002,
+		title: 'Working Student - Data Platform',
+		location: { name: 'Berlin, Germany' },
+		departments: [{ id: 31, name: 'Data' }],
+		offices: [{ id: 400, name: 'Berlin Office', location: 'Berlin, Germany' }],
+		absolute_url: 'https://boards.greenhouse.io/mozilla/jobs/2002',
+		first_published: '2026-12-02T10:00:00Z',
+		updated_at: '2026-12-02T10:00:00Z',
+		content: '<p>Support analytics pipelines.</p>',
 	},
 ];
 
@@ -211,48 +236,160 @@ describe('GreenhouseJobs node', () => {
 		expect(items[0].json).toEqual(sampleRawJobs[0]);
 	});
 
-	it('filters by keyword (including HTML content), location, department, and limit', async () => {
+	it('aggregates jobs across multiple comma-separated boards, deduplicates board tokens, and applies limit after merge', async () => {
+		const httpRequest = vi.fn().mockImplementation(async (req: { url: string }) => {
+			if (req.url.includes('/grafanalabs/')) {
+				return { jobs: sampleRawJobs.slice(0, 2) };
+			}
+			if (req.url.includes('/mozilla/')) {
+				return { jobs: mozillaRawJobs };
+			}
+			throw new Error(`Unexpected URL: ${req.url}`);
+		});
+
+		const ctx = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				boardToken: ' grafanalabs, mozilla , GRAFANALABS , ',
+				filters: {
+					limit: 3,
+				},
+			},
+			httpRequest,
+		});
+
+		const [items] = await node.execute.call(ctx);
+
+		expect(httpRequest).toHaveBeenCalledTimes(2);
+		expect(items).toHaveLength(3);
+		expect(items.map((i) => `${i.json.board}:${i.json.id}`)).toEqual([
+			'grafanalabs:1001',
+			'grafanalabs:1002',
+			'mozilla:1001',
+		]);
+		expect(items.every((i) => i.json.source === 'greenhouse')).toBe(true);
+	});
+
+	it('skips failing 404 boards by default in multi-board mode and fails when ignoreBoardErrors is explicitly false', async () => {
+		const notFoundError = Object.assign(new Error('Not Found'), { statusCode: 404 });
+		const httpRequest = vi.fn().mockImplementation(async (req: { url: string }) => {
+			if (req.url.includes('/bad-board/')) {
+				throw notFoundError;
+			}
+			return { jobs: [sampleRawJobs[0]] };
+		});
+
+		// Default in multi-board mode: ignoreBoardErrors -> true
+		const resilientCtx = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				boardToken: 'bad-board, grafanalabs',
+			},
+			httpRequest,
+		});
+
+		const [items] = await node.execute.call(resilientCtx);
+		expect(items).toHaveLength(1);
+		expect(items[0].json.board).toBe('grafanalabs');
+		expect(items[0].json.id).toBe('1001');
+
+		// Explicit ignoreBoardErrors: false -> throws clear error naming bad-board
+		const strictCtx = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				boardToken: 'bad-board, grafanalabs',
+				filters: {
+					ignoreBoardErrors: false,
+				},
+			},
+			httpRequest,
+		});
+
+		await expect(node.execute.call(strictCtx)).rejects.toThrow(NodeApiError);
+		await expect(node.execute.call(strictCtx)).rejects.toThrow(/bad-board/);
+	});
+
+	it('filters by multi-keyword OR, excludeKeywords NOT, multi-location OR (with office locations), multi-department OR, remoteOnly, and limit', async () => {
 		const httpRequest = vi.fn().mockResolvedValue({ jobs: sampleRawJobs });
 
-		// HTML content keyword match
+		// Multi-keyword OR (matches HTML content 'kubernetes' AND title 'Designer')
 		const keywordCtx = createExecuteContext({
 			params: {
 				resource: 'job',
 				operation: 'getAll',
 				boardToken: 'grafanalabs',
-				keyword: 'kubernetes',
+				filters: {
+					keyword: 'kubernetes, designer',
+				},
 			},
 			httpRequest,
 		});
 		const [keywordItems] = await node.execute.call(keywordCtx);
-		expect(keywordItems.map((i) => i.json.id)).toEqual(['1001']);
+		expect(keywordItems.map((i) => i.json.id)).toEqual(['1001', '1002']);
 
-		// Location filter
+		// excludeKeywords NOT (drops 1002 by title 'Designer' and 1003 by HTML content 'Intern')
+		const excludeCtx = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				boardToken: 'grafanalabs',
+				filters: {
+					excludeKeywords: 'designer, intern',
+				},
+			},
+			httpRequest,
+		});
+		const [excludeItems] = await node.execute.call(excludeCtx);
+		expect(excludeItems.map((i) => i.json.id)).toEqual(['1001']);
+
+		// Multi-location OR including office location ('Manchester' is only in job 1003's offices)
 		const locationCtx = createExecuteContext({
 			params: {
 				resource: 'job',
 				operation: 'getAll',
 				boardToken: 'grafanalabs',
-				location: 'new york',
+				filters: {
+					location: 'new york, manchester',
+				},
 			},
 			httpRequest,
 		});
 		const [locationItems] = await node.execute.call(locationCtx);
-		expect(locationItems.map((i) => i.json.id)).toEqual(['1002']);
+		expect(locationItems.map((i) => i.json.id)).toEqual(['1002', '1003']);
 
-		// Department + limit filter
+		// Multi-department OR + limit
 		const deptLimitCtx = createExecuteContext({
 			params: {
 				resource: 'job',
 				operation: 'getAll',
 				boardToken: 'grafanalabs',
-				department: 'engineering',
-				limit: 1,
+				filters: {
+					department: 'design, core engineering',
+					limit: 1,
+				},
 			},
 			httpRequest,
 		});
 		const [deptLimitItems] = await node.execute.call(deptLimitCtx);
-		expect(deptLimitItems.map((i) => i.json.id)).toEqual(['1001']);
+		expect(deptLimitItems.map((i) => i.json.id)).toEqual(['1002']);
+
+		// remoteOnly
+		const remoteCtx = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				boardToken: 'grafanalabs',
+				filters: {
+					remoteOnly: true,
+				},
+			},
+			httpRequest,
+		});
+		const [remoteItems] = await node.execute.call(remoteCtx);
+		expect(remoteItems.map((i) => i.json.id)).toEqual(['1001', '1003']);
 	});
 
 	it('gets a single job by ID with URL encoding and supports simplify toggle', async () => {
@@ -329,7 +466,7 @@ describe('GreenhouseJobs node', () => {
 		expect(officeItems.map((i) => i.json)).toEqual(sampleOffices);
 	});
 
-	it('throws a clear NodeApiError on HTTP 404 for invalid boardToken or jobId', async () => {
+	it('throws a clear NodeApiError on HTTP 404 for single invalid boardToken or jobId', async () => {
 		const notFoundError = Object.assign(new Error('Request failed with status code 404'), {
 			statusCode: 404,
 		});
@@ -396,7 +533,7 @@ describe('GreenhouseJobs node', () => {
 describe('GreenhouseJobsTrigger node', () => {
 	const trigger = new GreenhouseJobsTrigger();
 
-	it('emits all matching jobs on initial poll and persists seenIds', async () => {
+	it('emits all matching jobs on initial poll and persists board-qualified seenIds', async () => {
 		const httpRequest = vi.fn().mockResolvedValue({ jobs: sampleRawJobs.slice(0, 2) });
 		const { context, staticData } = createPollContext({
 			params: {
@@ -410,33 +547,60 @@ describe('GreenhouseJobsTrigger node', () => {
 
 		expect(result).not.toBeNull();
 		expect(result![0].map((i) => i.json.id)).toEqual(['1001', '1002']);
-		expect(staticData.seenIds).toEqual(['1001', '1002']);
+		expect(staticData.seenIds).toEqual(['grafanalabs:1001', 'grafanalabs:1002']);
 	});
 
-	it('deduplicates on subsequent polls and emits only newly posted jobs', async () => {
-		const httpRequest = vi
-			.fn()
-			.mockResolvedValueOnce({ jobs: sampleRawJobs.slice(0, 2) })
-			.mockResolvedValueOnce({ jobs: sampleRawJobs });
+	it('deduplicates multi-board polls by board:jobId so identical numeric IDs across boards do not collide', async () => {
+		const httpRequest = vi.fn().mockImplementation(async (req: { url: string }) => {
+			if (req.url.includes('/grafanalabs/')) {
+				return { jobs: [sampleRawJobs[0]] }; // id 1001
+			}
+			if (req.url.includes('/mozilla/')) {
+				return { jobs: [mozillaRawJobs[0]] }; // also id 1001
+			}
+			throw new Error(`Unexpected URL: ${req.url}`);
+		});
+
 		const staticData: IDataObject = {};
 
+		// Poll 1: both grafanalabs:1001 and mozilla:1001 should be emitted
 		const poll1 = createPollContext({
-			params: { boardToken: 'grafanalabs', simplify: true },
+			params: { boardToken: 'grafanalabs, mozilla', simplify: true },
 			httpRequest,
 			staticData,
 		});
 		const result1 = await trigger.poll.call(poll1.context);
-		expect(result1![0].map((i) => i.json.id)).toEqual(['1001', '1002']);
+		expect(result1).not.toBeNull();
+		expect(result1![0].map((i) => `${i.json.board}:${i.json.id}`)).toEqual([
+			'grafanalabs:1001',
+			'mozilla:1001',
+		]);
+		expect(staticData.seenIds).toEqual(['grafanalabs:1001', 'mozilla:1001']);
+
+		// Poll 2: mozilla adds job 2002; only mozilla:2002 should be emitted
+		httpRequest.mockImplementation(async (req: { url: string }) => {
+			if (req.url.includes('/grafanalabs/')) {
+				return { jobs: [sampleRawJobs[0]] };
+			}
+			if (req.url.includes('/mozilla/')) {
+				return { jobs: mozillaRawJobs };
+			}
+			throw new Error(`Unexpected URL: ${req.url}`);
+		});
 
 		const poll2 = createPollContext({
-			params: { boardToken: 'grafanalabs', simplify: true },
+			params: { boardToken: 'grafanalabs, mozilla', simplify: true },
 			httpRequest,
 			staticData,
 		});
 		const result2 = await trigger.poll.call(poll2.context);
 		expect(result2).not.toBeNull();
-		expect(result2![0].map((i) => i.json.id)).toEqual(['1003']);
-		expect(staticData.seenIds).toEqual(['1001', '1002', '1003']);
+		expect(result2![0].map((i) => `${i.json.board}:${i.json.id}`)).toEqual(['mozilla:2002']);
+		expect(staticData.seenIds).toEqual([
+			'grafanalabs:1001',
+			'mozilla:1001',
+			'mozilla:2002',
+		]);
 	});
 
 	it('returns null when no new jobs are found', async () => {
@@ -444,12 +608,39 @@ describe('GreenhouseJobsTrigger node', () => {
 		const { context, staticData } = createPollContext({
 			params: { boardToken: 'grafanalabs', simplify: true },
 			httpRequest,
-			staticData: { seenIds: ['1001', '1002'] },
+			staticData: { seenIds: ['grafanalabs:1001', 'grafanalabs:1002'] },
 		});
 
 		const result = await trigger.poll.call(context);
 		expect(result).toBeNull();
-		expect(staticData.seenIds).toEqual(['1001', '1002']);
+		expect(staticData.seenIds).toEqual(['grafanalabs:1001', 'grafanalabs:1002']);
+	});
+
+	it('skips failing boards in multi-board poll and applies excludeKeywords/remoteOnly filters', async () => {
+		const notFoundError = Object.assign(new Error('Not Found'), { statusCode: 404 });
+		const httpRequest = vi.fn().mockImplementation(async (req: { url: string }) => {
+			if (req.url.includes('/bad-board/')) {
+				throw notFoundError;
+			}
+			return { jobs: mozillaRawJobs };
+		});
+
+		const { context, staticData } = createPollContext({
+			params: {
+				boardToken: 'bad-board, mozilla',
+				simplify: true,
+				filters: {
+					excludeKeywords: 'working student',
+					remoteOnly: true,
+				},
+			},
+			httpRequest,
+		});
+
+		const result = await trigger.poll.call(context);
+		expect(result).not.toBeNull();
+		expect(result![0].map((i) => `${i.json.board}:${i.json.id}`)).toEqual(['mozilla:1001']);
+		expect(staticData.seenIds).toEqual(['mozilla:1001']);
 	});
 
 	it('returns latest matching jobs in manual mode without mutating seenIds', async () => {
@@ -458,21 +649,23 @@ describe('GreenhouseJobsTrigger node', () => {
 			params: {
 				boardToken: 'grafanalabs',
 				simplify: true,
-				department: 'engineering',
-				limit: 1,
+				filters: {
+					department: 'engineering',
+					limit: 1,
+				},
 			},
 			httpRequest,
-			staticData: { seenIds: ['1001'] },
+			staticData: { seenIds: ['grafanalabs:1001'] },
 			mode: 'manual',
 		});
 
 		const result = await trigger.poll.call(context);
 		expect(result).not.toBeNull();
 		expect(result![0].map((i) => i.json.id)).toEqual(['1001']);
-		expect(staticData.seenIds).toEqual(['1001']);
+		expect(staticData.seenIds).toEqual(['grafanalabs:1001']);
 	});
 
-	it('throws a clear NodeApiError on 404 during poll', async () => {
+	it('throws a clear NodeApiError on 404 during single-board poll', async () => {
 		const notFoundError = Object.assign(new Error('Not Found'), { statusCode: 404 });
 		const httpRequest = vi.fn().mockRejectedValue(notFoundError);
 		const { context } = createPollContext({

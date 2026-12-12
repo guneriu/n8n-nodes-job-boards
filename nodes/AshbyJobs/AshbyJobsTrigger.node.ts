@@ -9,8 +9,9 @@ import { NodeConnectionTypes } from 'n8n-workflow';
 import { diffNewJobs } from '../shared/filters';
 import {
 	extractFilterOptions,
-	fetchAshbyBoardJobs,
-	filterAshbyJobs,
+	extractIgnoreBoardErrors,
+	fetchAshbyBoardsJobs,
+	filterAshbyJobEntries,
 } from './helpers';
 
 export class AshbyJobsTrigger implements INodeType {
@@ -21,7 +22,7 @@ export class AshbyJobsTrigger implements INodeType {
 		group: ['trigger'],
 		version: 1,
 		subtitle: '={{$parameter["jobBoardName"]}}',
-		description: 'Starts the workflow when new jobs are posted to an Ashby job board',
+		description: 'Starts the workflow when new jobs are posted to one or more Ashby job boards',
 		defaults: {
 			name: 'Ashby Jobs Trigger',
 		},
@@ -31,14 +32,14 @@ export class AshbyJobsTrigger implements INodeType {
 		credentials: [],
 		properties: [
 			{
-				displayName: 'Job Board Name',
+				displayName: 'Job Board Name(s)',
 				name: 'jobBoardName',
 				type: 'string',
 				required: true,
 				default: '',
-				placeholder: 'e.g. n8n',
+				placeholder: 'e.g. n8n, black-forest-labs, langdock, clickhouse, DeepL',
 				description:
-					'The public Ashby job board name from https://jobs.ashbyhq.com/{jobBoardName}',
+					'Single Ashby board slug or comma-separated list of board slugs from https://jobs.ashbyhq.com/{jobBoardName} (case-sensitive, e.g. DeepL)',
 			},
 			{
 				displayName: 'Include Compensation',
@@ -63,19 +64,39 @@ export class AshbyJobsTrigger implements INodeType {
 				default: {},
 				options: [
 					{
-						displayName: 'Department',
+						displayName: 'Departments',
 						name: 'department',
 						type: 'string',
 						default: '',
-						description: 'Filter jobs whose department or team contains this text',
+						placeholder: 'e.g. Engineering, Platform',
+						description:
+							'Comma-separated department or team names (case-insensitive OR substring match)',
 					},
 					{
-						displayName: 'Keyword',
+						displayName: 'Exclude Keywords',
+						name: 'excludeKeywords',
+						type: 'string',
+						default: '',
+						placeholder: 'e.g. Intern, Working Student, C1 German',
+						description:
+							'Comma-separated keywords to exclude (case-insensitive NOT match against job title and description)',
+					},
+					{
+						displayName: 'Ignore Board Errors',
+						name: 'ignoreBoardErrors',
+						type: 'boolean',
+						default: true,
+						description:
+							'Whether to skip failing or 404 boards in a multi-board batch instead of failing the poll (defaults to true when multiple boards are provided)',
+					},
+					{
+						displayName: 'Keywords',
 						name: 'keyword',
 						type: 'string',
 						default: '',
+						placeholder: 'e.g. Staff, Principal, Platform, SRE',
 						description:
-							'Case-insensitive keyword matched against job title, department, location, and description',
+							'Comma-separated keywords (case-insensitive OR match against job title, department, location, and description)',
 					},
 					{
 						displayName: 'Limit',
@@ -88,11 +109,13 @@ export class AshbyJobsTrigger implements INodeType {
 						description: 'Max number of results to return',
 					},
 					{
-						displayName: 'Location',
+						displayName: 'Locations',
 						name: 'location',
 						type: 'string',
 						default: '',
-						description: 'Filter jobs whose location contains this text',
+						placeholder: 'e.g. Berlin, Germany, Remote',
+						description:
+							'Comma-separated locations (case-insensitive OR substring match against primary and secondary locations)',
 					},
 					{
 						displayName: 'Remote Only',
@@ -107,15 +130,21 @@ export class AshbyJobsTrigger implements INodeType {
 	};
 
 	async poll(this: IPollFunctions): Promise<INodeExecutionData[][] | null> {
-		const jobBoardName = (this.getNodeParameter('jobBoardName') as string).trim();
+		const rawBoardNames = this.getNodeParameter('jobBoardName') as string;
 		const includeCompensation = this.getNodeParameter('includeCompensation', true) as boolean;
 		const simplify = this.getNodeParameter('simplify', true) as boolean;
 		const rawFilters = this.getNodeParameter('filters', {}) as IDataObject;
 		const filterOptions = extractFilterOptions(rawFilters);
+		const ignoreBoardErrors = extractIgnoreBoardErrors(rawFilters);
 		const { limit, ...matchFilters } = filterOptions;
 
-		const rawJobs = await fetchAshbyBoardJobs(this, jobBoardName, includeCompensation);
-		const matchedEntries = filterAshbyJobs(rawJobs, jobBoardName, matchFilters);
+		const allEntries = await fetchAshbyBoardsJobs(
+			this,
+			rawBoardNames,
+			includeCompensation,
+			ignoreBoardErrors,
+		);
+		const matchedEntries = filterAshbyJobEntries(allEntries, matchFilters);
 
 		const normalizedLimit =
 			typeof limit === 'number' && Number.isFinite(limit) && limit > 0
@@ -139,7 +168,12 @@ export class AshbyJobsTrigger implements INodeType {
 			? staticData.seenIds.map((id) => String(id))
 			: [];
 
-		const { newJobs, updatedSeenIds } = diffNewJobs(matchedEntries, existingSeenIds);
+		const { newJobs, updatedSeenIds } = diffNewJobs(
+			matchedEntries,
+			existingSeenIds,
+			undefined,
+			(entry) => `${entry.board}:${entry.id}`,
+		);
 		staticData.seenIds = updatedSeenIds;
 
 		if (newJobs.length === 0) {

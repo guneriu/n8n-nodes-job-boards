@@ -6,10 +6,11 @@ import type {
 	INodeTypeDescription,
 } from 'n8n-workflow';
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
-import { filterJobs } from '../shared/filters';
+import { filterJobs, parseBoardList } from '../shared/filters';
 import type { NormalizedJob } from '../shared/types';
 import {
 	buildGreenhouseUrl,
+	getGreenhouseOfficeLocations,
 	normalizeGreenhouseJob,
 	toDataObject,
 	toGreenhouseError,
@@ -18,6 +19,16 @@ import {
 	type GreenhouseJobsResponse,
 	type GreenhouseOfficesResponse,
 } from './helpers';
+
+interface GreenhouseFilterParams {
+	keyword?: string;
+	excludeKeywords?: string;
+	location?: string;
+	department?: string;
+	remoteOnly?: boolean;
+	limit?: number;
+	ignoreBoardErrors?: boolean;
+}
 
 export class GreenhouseJobs implements INodeType {
 	description: INodeTypeDescription = {
@@ -73,7 +84,7 @@ export class GreenhouseJobs implements INodeType {
 					{
 						name: 'Get Many',
 						value: 'getAll',
-						description: 'Search and retrieve many job postings from a board',
+						description: 'Search and retrieve many job postings from one or more boards',
 						action: 'Get many jobs',
 					},
 				],
@@ -106,6 +117,23 @@ export class GreenhouseJobs implements INodeType {
 				default: 'getDepartments',
 			},
 			{
+				displayName: 'Board Token(s)',
+				name: 'boardToken',
+				// eslint-disable-next-line n8n-nodes-base/node-param-type-options-password-missing
+				type: 'string',
+				required: true,
+				default: '',
+				placeholder: 'grafanalabs, mozilla, elastic, nebius',
+				description:
+					'Single public Greenhouse board token or comma-separated list of board tokens (the slug in https://boards.greenhouse.io/{boardToken})',
+				displayOptions: {
+					show: {
+						resource: ['job'],
+						operation: ['getAll'],
+					},
+				},
+			},
+			{
 				displayName: 'Board Token',
 				name: 'boardToken',
 				// eslint-disable-next-line n8n-nodes-base/node-param-type-options-password-missing
@@ -115,6 +143,12 @@ export class GreenhouseJobs implements INodeType {
 				placeholder: 'grafanalabs',
 				description:
 					'Public Greenhouse board token (the slug in https://boards.greenhouse.io/{boardToken})',
+				displayOptions: {
+					hide: {
+						resource: ['job'],
+						operation: ['getAll'],
+					},
+				},
 			},
 			{
 				displayName: 'Job ID',
@@ -137,7 +171,7 @@ export class GreenhouseJobs implements INodeType {
 				type: 'boolean',
 				default: true,
 				description:
-					'Whether to include full HTML job descriptions from Greenhouse (also enables keyword matching on job descriptions)',
+					'Whether to include full HTML job descriptions from Greenhouse (also enables keyword and exclude-keyword matching on job descriptions)',
 				displayOptions: {
 					show: {
 						resource: ['job'],
@@ -160,62 +194,80 @@ export class GreenhouseJobs implements INodeType {
 				},
 			},
 			{
-				displayName: 'Keyword',
-				name: 'keyword',
-				type: 'string',
-				default: '',
-				placeholder: 'Staff',
-				description: 'Optional case-insensitive keyword to match against title, description, department, or location',
+				displayName: 'Filters',
+				name: 'filters',
+				type: 'collection',
+				placeholder: 'Add Filter',
+				default: {},
 				displayOptions: {
 					show: {
 						resource: ['job'],
 						operation: ['getAll'],
 					},
 				},
-			},
-			{
-				displayName: 'Location',
-				name: 'location',
-				type: 'string',
-				default: '',
-				placeholder: 'Berlin',
-				description: 'Optional case-insensitive substring filter on job location',
-				displayOptions: {
-					show: {
-						resource: ['job'],
-						operation: ['getAll'],
+				options: [
+					{
+						displayName: 'Departments',
+						name: 'department',
+						type: 'string',
+						default: '',
+						placeholder: 'Engineering, Platform, Security',
+						description:
+							'Comma-separated case-insensitive OR substring filters on department name',
 					},
-				},
-			},
-			{
-				displayName: 'Department',
-				name: 'department',
-				type: 'string',
-				default: '',
-				placeholder: 'Engineering',
-				description: 'Optional case-insensitive substring filter on department name',
-				displayOptions: {
-					show: {
-						resource: ['job'],
-						operation: ['getAll'],
+					{
+						displayName: 'Exclude Keywords',
+						name: 'excludeKeywords',
+						type: 'string',
+						default: '',
+						placeholder: 'Intern, Working Student, C1 German',
+						description:
+							'Comma-separated case-insensitive NOT terms to exclude when matched in job title or description',
 					},
-				},
-			},
-			{
-				displayName: 'Limit',
-				name: 'limit',
-				type: 'number',
-				typeOptions: {
-					minValue: 1,
-				},
-				default: 50,
-				description: 'Max number of results to return',
-				displayOptions: {
-					show: {
-						resource: ['job'],
-						operation: ['getAll'],
+					{
+						displayName: 'Ignore Board Errors',
+						name: 'ignoreBoardErrors',
+						type: 'boolean',
+						default: true,
+						description:
+							'Whether to skip failing or 404 boards in a multi-board batch instead of failing the entire execution (defaults to true for multiple boards and false for a single board when unset)',
 					},
-				},
+					{
+						displayName: 'Keywords',
+						name: 'keyword',
+						type: 'string',
+						default: '',
+						placeholder: 'Staff, Principal, Platform, SRE',
+						description:
+							'Comma-separated case-insensitive OR keywords to match against job title, description, department, or location',
+					},
+					{
+						displayName: 'Limit',
+						name: 'limit',
+						type: 'number',
+						typeOptions: {
+							minValue: 1,
+						},
+						default: 50,
+						description: 'Max number of results to return',
+					},
+					{
+						displayName: 'Locations',
+						name: 'location',
+						type: 'string',
+						default: '',
+						placeholder: 'Berlin, Germany, Remote',
+						description:
+							'Comma-separated case-insensitive OR substring filters on job location and office locations',
+					},
+					{
+						displayName: 'Remote Only',
+						name: 'remoteOnly',
+						type: 'boolean',
+						default: false,
+						description: 'Whether to return only jobs detected as remote',
+					},
+				],
 			},
 		],
 	};
@@ -227,43 +279,71 @@ export class GreenhouseJobs implements INodeType {
 		for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
 			const resource = this.getNodeParameter('resource', itemIndex) as string;
 			const operation = this.getNodeParameter('operation', itemIndex) as string;
-			const boardToken = (this.getNodeParameter('boardToken', itemIndex) as string).trim();
+			const rawBoardToken = (this.getNodeParameter('boardToken', itemIndex) as string).trim();
 			let jobIdForError: string | undefined;
 
 			try {
-				if (!boardToken) {
-					throw new NodeOperationError(this.getNode(), 'Board Token is required.', {
-						itemIndex,
-					});
-				}
-
 				if (resource === 'job' && operation === 'getAll') {
+					const boards = parseBoardList(rawBoardToken, { caseSensitive: false });
+					if (boards.length === 0) {
+						throw new NodeOperationError(this.getNode(), 'Board Token is required.', {
+							itemIndex,
+						});
+					}
+
 					const includeContent = this.getNodeParameter('includeContent', itemIndex, true) as boolean;
 					const simplify = this.getNodeParameter('simplify', itemIndex, true) as boolean;
-					const keyword = this.getNodeParameter('keyword', itemIndex, '') as string;
-					const location = this.getNodeParameter('location', itemIndex, '') as string;
-					const department = this.getNodeParameter('department', itemIndex, '') as string;
-					const limit = this.getNodeParameter('limit', itemIndex, 0) as number;
+					const filters = this.getNodeParameter('filters', itemIndex, {}) as GreenhouseFilterParams;
 
-					const response = (await this.helpers.httpRequest({
-						method: 'GET',
-						url: buildGreenhouseUrl(boardToken, '/jobs'),
-						qs: includeContent ? { content: 'true' } : {},
-						json: true,
-					})) as GreenhouseJobsResponse;
+					const keyword =
+						filters.keyword ?? (this.getNodeParameter('keyword', itemIndex, '') as string);
+					const excludeKeywords = filters.excludeKeywords ?? '';
+					const location =
+						filters.location ?? (this.getNodeParameter('location', itemIndex, '') as string);
+					const department =
+						filters.department ?? (this.getNodeParameter('department', itemIndex, '') as string);
+					const remoteOnly = filters.remoteOnly === true;
+					const limit =
+						filters.limit ?? (this.getNodeParameter('limit', itemIndex, 0) as number);
+					const ignoreBoardErrors =
+						typeof filters.ignoreBoardErrors === 'boolean'
+							? filters.ignoreBoardErrors
+							: boards.length > 1;
 
-					const rawJobs = Array.isArray(response?.jobs) ? response.jobs : [];
 					const rawByNormalized = new WeakMap<NormalizedJob, GreenhouseJob>();
-					const normalizedJobs = rawJobs.map((rawJob) => {
-						const normalized = normalizeGreenhouseJob(rawJob, boardToken);
-						rawByNormalized.set(normalized, rawJob);
-						return normalized;
-					});
+					const normalizedJobs: NormalizedJob[] = [];
+
+					for (const board of boards) {
+						try {
+							const response = (await this.helpers.httpRequest({
+								method: 'GET',
+								url: buildGreenhouseUrl(board, '/jobs'),
+								qs: includeContent ? { content: 'true' } : {},
+								json: true,
+							})) as GreenhouseJobsResponse;
+
+							const rawJobs = Array.isArray(response?.jobs) ? response.jobs : [];
+							for (const rawJob of rawJobs) {
+								const normalized = normalizeGreenhouseJob(rawJob, board);
+								rawByNormalized.set(normalized, rawJob);
+								normalizedJobs.push(normalized);
+							}
+						} catch (error) {
+							if (ignoreBoardErrors) {
+								continue;
+							}
+							throw toGreenhouseError(this.getNode(), error, {
+								boardToken: board,
+								itemIndex,
+							});
+						}
+					}
 
 					const filteredJobs = filterJobs(
 						normalizedJobs,
-						{ keyword, location, department, limit },
+						{ keyword, excludeKeywords, location, department, remoteOnly, limit },
 						(job) => rawByNormalized.get(job)?.content,
+						(job) => getGreenhouseOfficeLocations(rawByNormalized.get(job)),
 					);
 
 					for (const job of filteredJobs) {
@@ -276,6 +356,12 @@ export class GreenhouseJobs implements INodeType {
 						});
 					}
 				} else if (resource === 'job' && operation === 'get') {
+					if (!rawBoardToken) {
+						throw new NodeOperationError(this.getNode(), 'Board Token is required.', {
+							itemIndex,
+						});
+					}
+
 					const jobId = (this.getNodeParameter('jobId', itemIndex) as string).trim();
 					jobIdForError = jobId;
 					const simplify = this.getNodeParameter('simplify', itemIndex, true) as boolean;
@@ -288,12 +374,12 @@ export class GreenhouseJobs implements INodeType {
 
 					const rawJob = (await this.helpers.httpRequest({
 						method: 'GET',
-						url: buildGreenhouseUrl(boardToken, `/jobs/${encodeURIComponent(jobId)}`),
+						url: buildGreenhouseUrl(rawBoardToken, `/jobs/${encodeURIComponent(jobId)}`),
 						json: true,
 					})) as GreenhouseJob;
 
 					const payload: IDataObject = simplify
-						? toDataObject(normalizeGreenhouseJob(rawJob, boardToken))
+						? toDataObject(normalizeGreenhouseJob(rawJob, rawBoardToken))
 						: toDataObject(rawJob);
 
 					returnData.push({
@@ -301,9 +387,15 @@ export class GreenhouseJobs implements INodeType {
 						pairedItem: { item: itemIndex },
 					});
 				} else if (resource === 'board' && operation === 'getDepartments') {
+					if (!rawBoardToken) {
+						throw new NodeOperationError(this.getNode(), 'Board Token is required.', {
+							itemIndex,
+						});
+					}
+
 					const response = (await this.helpers.httpRequest({
 						method: 'GET',
-						url: buildGreenhouseUrl(boardToken, '/departments'),
+						url: buildGreenhouseUrl(rawBoardToken, '/departments'),
 						json: true,
 					})) as GreenhouseDepartmentsResponse;
 
@@ -315,9 +407,15 @@ export class GreenhouseJobs implements INodeType {
 						});
 					}
 				} else if (resource === 'board' && operation === 'getOffices') {
+					if (!rawBoardToken) {
+						throw new NodeOperationError(this.getNode(), 'Board Token is required.', {
+							itemIndex,
+						});
+					}
+
 					const response = (await this.helpers.httpRequest({
 						method: 'GET',
-						url: buildGreenhouseUrl(boardToken, '/offices'),
+						url: buildGreenhouseUrl(rawBoardToken, '/offices'),
 						json: true,
 					})) as GreenhouseOfficesResponse;
 
@@ -337,7 +435,7 @@ export class GreenhouseJobs implements INodeType {
 				}
 			} catch (error) {
 				const handledError = toGreenhouseError(this.getNode(), error, {
-					boardToken,
+					boardToken: rawBoardToken,
 					jobId: jobIdForError,
 					itemIndex,
 				});

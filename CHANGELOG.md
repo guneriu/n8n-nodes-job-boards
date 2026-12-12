@@ -4,6 +4,22 @@ All notable changes to `n8n-nodes-job-boards` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-12
+
+### Added
+- **Multi-board querying (backward-compatible):**
+  - `Greenhouse Jobs` (`Job → Get Many`) and `Greenhouse Jobs Trigger` now accept a single board token or a comma-separated list (deduplicated case-insensitively).
+  - `Ashby Jobs` (`Job → Get Many`) and `Ashby Jobs Trigger` now accept a single job board name or a comma-separated list (preserving exact casing for case-sensitive slugs like `DeepL`).
+  - Merged results tag every item with its originating `board` and `source`, and apply `Limit` after combining and filtering all boards.
+- **Multi-board error resilience (`ignoreBoardErrors`):**
+  - New **Ignore Board Errors** filter option defaults to `true` when querying multiple boards (skipping failing/404 boards instead of aborting the batch) and `false` for single-board queries (preserving clear errors and `continueOnFail()` behavior).
+- **No-code multi-term filtering (Greenhouse & Ashby action nodes + triggers):**
+  - Comma-separated case-insensitive **OR** matching for **Keywords**, **Locations** (including Ashby `secondaryLocations` and Greenhouse office locations), and **Departments**.
+  - New **Exclude Keywords** (`excludeKeywords`) comma-separated case-insensitive **NOT** filter on title and content/description.
+  - Added **Remote Only** (`remoteOnly`) support to Greenhouse nodes alongside Ashby.
+- **Multi-board trigger deduplication:**
+  - `Greenhouse Jobs Trigger` and `Ashby Jobs Trigger` now key `seenIds` in workflow static data by composite `${board}:${jobId}` so identical numeric or string IDs across different boards never collide.
+
 ## [0.1.0] - 2026-12-12
 
 ### Added

@@ -12,7 +12,7 @@ Guidance for AI coding agents and contributors working on `n8n-nodes-job-boards`
 nodes/
 ├── shared/
 │   ├── types.ts                        # Shared NormalizedJob, JobFilterOptions, DiffNewJobsResult
-│   └── filters.ts                      # filterJobs() and diffNewJobs() (bounded seenIds cap)
+│   └── filters.ts                      # parseBoardList(), parseCsvTerms(), filterJobs(), diffNewJobs()
 ├── GreenhouseJobs/
 │   ├── GreenhouseJobs.node.ts          # Action node (usableAsTool: true)
 │   ├── GreenhouseJobs.node.json        # n8n codex metadata (categories, search aliases, docs)
@@ -43,12 +43,14 @@ test/
 4. **Consistent normalized schema (`simplify: true`):** Every provider's normalizer must return the exact `NormalizedJob` shape defined in `nodes/shared/types.ts`:
    `source`, `board`, `id`, `title`, `location`, `isRemote`, `department`, `compensation`, `url`, `publishedAt`.
    When `simplify: false`, return the raw upstream JSON object untouched.
-5. **Error handling:**
+5. **Multi-board parsing, filtering & error handling:**
+   - Parse board lists via `parseBoardList()` from `nodes/shared/filters.ts`: use `{ caseSensitive: true }` for Ashby (slugs like `DeepL` can be case-sensitive) and `{ caseSensitive: false }` for Greenhouse.
+   - Support comma-separated multi-term filtering via `filterJobs()`: OR matching for `keyword`, `location` (passing secondary/office locations via `getExtraLocations`), and `department`; NOT matching for `excludeKeywords`; `remoteOnly`; and post-merge `limit`.
    - URL-encode user-supplied path segments (`boardToken`, `jobBoardName`, `jobId`).
-   - Turn HTTP `404` errors into clear `NodeApiError` / `NodeOperationError` messages naming the invalid board token or job ID.
+   - Support `ignoreBoardErrors` with default `filters.ignoreBoardErrors ?? boards.length > 1` (skip per-board errors in multi-board batches by default; throw clear `NodeApiError` / `NodeOperationError` on single-board 404s).
    - Always support `this.continueOnFail()` per input item in action nodes.
 6. **Polling trigger semantics:**
-   - Persist `seenIds: string[]` in `this.getWorkflowStaticData('node')` using `diffNewJobs()` from `nodes/shared/filters.ts`.
+   - Persist `seenIds: string[]` in `this.getWorkflowStaticData('node')` using `diffNewJobs()` with composite key `(job) => `${job.board}:${job.id}`` so IDs never collide across multi-board batches.
    - In manual test mode (`this.getMode() === 'manual'`), return matching jobs **without** mutating `seenIds`.
    - In scheduled mode, return `null` when there are no new jobs.
 7. **Codex & Icons:** Every `*.node.ts` file must have a matching `*.node.json` codex file and SVG icon copied to `dist/` by `scripts/copy-icons.mjs`, and must be registered in `package.json` under `n8n.nodes`.

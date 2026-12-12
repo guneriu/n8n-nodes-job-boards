@@ -9,9 +9,11 @@ Community nodes for [n8n](https://n8n.io/) to search, inspect, and monitor publi
 
 - **Zero credentials required** — queries public, unauthenticated read-only Greenhouse and Ashby job board endpoints.
 - **Zero runtime dependencies** — uses n8n's built-in `this.helpers.httpRequest` in accordance with n8n community node guidelines.
+- **Multi-board querying with resilience** — pass a single board slug or a comma-separated list of boards in one node (preserving exact casing for Ashby slugs like `DeepL`), with `Ignore Board Errors` (`ignoreBoardErrors`) skipping failing/404 boards in multi-board batches by default.
+- **No-code multi-term filtering** — filter across merged boards without a `Code` node using comma-separated **Keywords** (OR), **Exclude Keywords** (NOT), **Locations** (OR, including secondary/office locations), **Departments** (OR), **Remote Only** (on both Greenhouse & Ashby), and post-merge **Limit**.
 - **Normalized output schema** — returns a consistent JSON shape across both Greenhouse and Ashby (`simplify: true` by default), with an option to return raw upstream payloads (`simplify: false`).
-- **AI Agent ready (`usableAsTool: true`)** — both action nodes can be attached directly as tools to n8n's **AI Agent** node.
-- **Polling triggers with deduplication** — `Greenhouse Jobs Trigger` and `Ashby Jobs Trigger` track seen job IDs in workflow static data and emit only newly posted roles, while returning recent matches cleanly during manual test runs.
+- **AI Agent ready (`usableAsTool: true`)** — both action nodes can be attached directly as tools to n8n's **AI Agent** node, accepting comma-separated boards and filters in a single tool call.
+- **Polling triggers with multi-board deduplication** — `Greenhouse Jobs Trigger` and `Ashby Jobs Trigger` track seen jobs in workflow static data using composite `${board}:${jobId}` keys so IDs never collide across boards, while returning recent matches cleanly during manual test runs.
 
 ---
 
@@ -72,14 +74,29 @@ Restart n8n, open `http://localhost:5678`, and search for **Greenhouse Jobs** or
 
 | Node | Type | Resource | Operation | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| **Greenhouse Jobs** | Action (`usableAsTool: true`) | **Job** | **Search / Get Many Jobs** | Fetch jobs from a public Greenhouse board (`GET /v1/boards/{boardToken}/jobs`) with optional `includeContent` and client-side filters (`keyword`, `location`, `department`, `limit`). |
+| **Greenhouse Jobs** | Action (`usableAsTool: true`) | **Job** | **Search / Get Many Jobs** | Fetch jobs from one or more comma-separated Greenhouse boards (`GET /v1/boards/{boardToken}/jobs`) with optional `includeContent` and client-side filters (`Keywords`, `Exclude Keywords`, `Locations`, `Departments`, `Remote Only`, `Limit`, `Ignore Board Errors`). |
 | **Greenhouse Jobs** | Action (`usableAsTool: true`) | **Job** | **Get Job** | Retrieve a single Greenhouse job posting by `jobId` (`GET /v1/boards/{boardToken}/jobs/{jobId}`). |
 | **Greenhouse Jobs** | Action (`usableAsTool: true`) | **Board** | **Get Departments** | List departments on a Greenhouse board (`GET /v1/boards/{boardToken}/departments`). |
 | **Greenhouse Jobs** | Action (`usableAsTool: true`) | **Board** | **Get Offices** | List offices on a Greenhouse board (`GET /v1/boards/{boardToken}/offices`). |
-| **Greenhouse Jobs Trigger** | Polling Trigger | — | **Poll New Jobs** | Polls a Greenhouse board on a schedule and emits only newly posted jobs matching optional filters, deduplicated via `seenIds`. |
-| **Ashby Jobs** | Action (`usableAsTool: true`) | **Job** | **Search / Get Many Jobs** | Fetch jobs from a public Ashby board (`GET /posting-api/job-board/{jobBoardName}`) with `includeCompensation` (default `true`) and client-side filters (`keyword`, `location`, `department`, `remoteOnly`, `limit`). |
+| **Greenhouse Jobs Trigger** | Polling Trigger | — | **Poll New Jobs** | Polls one or more Greenhouse boards on a schedule and emits only newly posted jobs matching optional filters, deduplicated via composite `${board}:${jobId}` keys in `seenIds`. |
+| **Ashby Jobs** | Action (`usableAsTool: true`) | **Job** | **Search / Get Many Jobs** | Fetch jobs from one or more comma-separated Ashby boards (`GET /posting-api/job-board/{jobBoardName}`, preserving exact casing for slugs like `DeepL`) with `includeCompensation` (default `true`) and client-side filters (`Keywords`, `Exclude Keywords`, `Locations`, `Departments`, `Remote Only`, `Limit`, `Ignore Board Errors`). |
 | **Ashby Jobs** | Action (`usableAsTool: true`) | **Job** | **Get Job** | Fetch an Ashby board and return the matching job posting by `id`. |
-| **Ashby Jobs Trigger** | Polling Trigger | — | **Poll New Jobs** | Polls an Ashby board on a schedule and emits only newly posted jobs matching optional filters, deduplicated via `seenIds`. |
+| **Ashby Jobs Trigger** | Polling Trigger | — | **Poll New Jobs** | Polls one or more Ashby boards on a schedule and emits only newly posted jobs matching optional filters, deduplicated via composite `${board}:${jobId}` keys in `seenIds`. |
+
+### Multi-Board & No-Code Filter Reference
+
+Both **Search / Get Many Jobs** operations and both **Polling Triggers** support comma-separated board lists and client-side filtering without writing JavaScript:
+
+| Filter / Option | Behavior |
+| :--- | :--- |
+| **Board Token(s)** / **Job Board Name(s)** | Single slug or comma-separated list (e.g., `grafanalabs, mozilla, elastic, nebius` or `n8n, black-forest-labs, DeepL`). Whitespace is trimmed and duplicates removed (case-insensitive for Greenhouse; case-preserving for Ashby). |
+| **Keywords** (`keyword`) | Comma-separated case-insensitive **OR** match against title, department, location, and description/content (when available). |
+| **Exclude Keywords** (`excludeKeywords`) | Comma-separated case-insensitive **NOT** match against title and description/content — drops any job matching an excluded term (e.g., `Intern, Working Student`). |
+| **Locations** (`location`) | Comma-separated case-insensitive **OR** substring match against primary location and secondary/office locations (e.g., `Berlin, Germany, Remote`). |
+| **Departments** (`department`) | Comma-separated case-insensitive **OR** substring match against department. |
+| **Remote Only** (`remoteOnly`) | Keeps only remote postings (`isRemote === true`) on both Greenhouse and Ashby. |
+| **Limit** (`limit`) | Applied **after** merging and filtering across all boards (`0` or empty returns all matches). |
+| **Ignore Board Errors** (`ignoreBoardErrors`) | Defaults to `true` when querying multiple boards (skips a failing/404 board instead of aborting the batch) and `false` for a single board (surfaces a clear error, respecting `continueOnFail()`). |
 
 ---
 
@@ -125,29 +142,31 @@ Both **Greenhouse Jobs** and **Ashby Jobs** set `usableAsTool: true` in their no
 
 1. Add an **AI Agent** node with your preferred Chat Model.
 2. Click **+ Tool** on the AI Agent node and select **Greenhouse Jobs** and/or **Ashby Jobs**.
-3. Let the model fill in parameters (such as board token, keyword, or location) dynamically, or pin fixed board tokens for a dedicated company-watch assistant.
+3. Let the model pass comma-separated boards, keywords, excluded terms, and locations dynamically in a single tool call, or pin fixed board lists for a dedicated company-watch assistant.
 
 Example prompt to the agent:
-> *"Check open Engineering roles at `n8n` and `linear` on Ashby, and `grafanalabs` on Greenhouse. List remote-friendly Staff or Platform positions with links and compensation."*
+> *"Check open Engineering roles at `n8n, linear, DeepL` on Ashby and `grafanalabs, elastic` on Greenhouse. Filter for `Staff, Platform` in `Berlin, Germany, Remote`, excluding `Intern`, and list links with compensation."*
 
 ---
 
 ## Example Workflow
 
-Aggregate daily job openings across multiple companies on both Greenhouse and Ashby, filter for your criteria, and route matches to a notification channel or an AI Agent for summarization:
+Run a **100% no-code** daily multi-board job monitor across Greenhouse and Ashby — no `Code` node required:
 
 ```text
 Schedule Trigger (Daily)
-  ├──► Greenhouse Jobs (board: grafanalabs, keyword: Staff)  ─┐
-  └──► Ashby Jobs      (board: n8n, keyword: Platform)       ─┴─► Merge ─► Filter (Germany / Remote) ─► Slack / Email / AI Agent
+  ├──► Greenhouse Jobs (boards: grafanalabs, mozilla, elastic, nebius)          ─┐
+  └──► Ashby Jobs      (boards: n8n, black-forest-labs, langdock, clickhouse)   ─┴─► Merge ─► Remove Duplicates ─► Send Email / Slack
 ```
+
+Configure **Keywords** (`Staff, Principal, Platform`), **Exclude Keywords** (`Intern, Working Student`), and **Locations** (`Berlin, Germany, Remote`) directly inside each job board node, then merge and deliver.
 
 ### Real Public Boards to Try
 
 You can test the nodes immediately with any company that uses public Greenhouse or Ashby boards:
 
-- **Greenhouse board tokens:** `grafanalabs`, `mozilla`, `stripe`
-- **Ashby job board names:** `n8n`, `linear`, `notion`
+- **Greenhouse board tokens:** `grafanalabs`, `mozilla`, `stripe`, `elastic`, `nebius`
+- **Ashby job board names:** `n8n`, `linear`, `notion`, `black-forest-labs`, `langdock`, `clickhouse`, `DeepL`
 
 > **Tip:** To find a company's board token or name, look at their careers URL:
 > - Greenhouse: `https://boards.greenhouse.io/<boardToken>` or `https://job-boards.greenhouse.io/<boardToken>`

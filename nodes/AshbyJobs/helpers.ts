@@ -6,7 +6,7 @@ import type {
 	JsonObject,
 } from 'n8n-workflow';
 import { NodeApiError, NodeOperationError } from 'n8n-workflow';
-import { filterJobs } from '../shared/filters';
+import { filterJobs, parseBoardList } from '../shared/filters';
 import type { JobFilterOptions, NormalizedJob } from '../shared/types';
 
 export const ASHBY_API_BASE_URL = 'https://api.ashbyhq.com/posting-api/job-board';
@@ -19,11 +19,17 @@ export interface AshbyCompensation {
 	[key: string]: unknown;
 }
 
+export interface AshbySecondaryLocation {
+	location?: string | null;
+	locationName?: string | null;
+	[key: string]: unknown;
+}
+
 export interface AshbyJob {
 	id: string;
 	title?: string | null;
 	location?: string | null;
-	secondaryLocations?: Array<{ location?: string; [key: string]: unknown }>;
+	secondaryLocations?: AshbySecondaryLocation[] | null;
 	isRemote?: boolean | null;
 	department?: string | null;
 	team?: string | null;
@@ -46,6 +52,7 @@ export interface AshbyBoardResponse {
 
 export interface AshbyJobEntry {
 	id: string;
+	board: string;
 	normalized: NormalizedJob;
 	raw: AshbyJob;
 }
@@ -87,33 +94,73 @@ export function getAshbyJobSearchText(job: AshbyJob): string {
 	return [job.descriptionPlain ?? '', job.descriptionHtml ?? ''].filter(Boolean).join(' ');
 }
 
-export function filterAshbyJobs(
-	rawJobs: readonly AshbyJob[],
-	jobBoardName: string,
+export function getAshbyJobExtraLocations(job: AshbyJob): string[] {
+	if (!Array.isArray(job.secondaryLocations)) {
+		return [];
+	}
+
+	const locations: string[] = [];
+	for (const secondary of job.secondaryLocations) {
+		if (!secondary || typeof secondary !== 'object') {
+			continue;
+		}
+		if (typeof secondary.location === 'string' && secondary.location.trim().length > 0) {
+			locations.push(secondary.location.trim());
+		}
+		if (typeof secondary.locationName === 'string' && secondary.locationName.trim().length > 0) {
+			locations.push(secondary.locationName.trim());
+		}
+	}
+
+	return locations;
+}
+
+export function filterAshbyJobEntries(
+	entries: readonly AshbyJobEntry[],
 	options: JobFilterOptions = {},
 ): AshbyJobEntry[] {
 	const entriesByNormalized = new Map<NormalizedJob, AshbyJobEntry>();
 	const normalizedJobs: NormalizedJob[] = [];
 
-	for (const raw of rawJobs) {
-		const normalized = normalizeAshbyJob(raw, jobBoardName);
-		const entry: AshbyJobEntry = {
-			id: normalized.id,
-			normalized,
-			raw,
-		};
-		entriesByNormalized.set(normalized, entry);
-		normalizedJobs.push(normalized);
+	for (const entry of entries) {
+		entriesByNormalized.set(entry.normalized, entry);
+		normalizedJobs.push(entry.normalized);
 	}
 
-	const filtered = filterJobs(normalizedJobs, options, (job) => {
-		const entry = entriesByNormalized.get(job);
-		return entry ? getAshbyJobSearchText(entry.raw) : '';
-	});
+	const filtered = filterJobs(
+		normalizedJobs,
+		options,
+		(job) => {
+			const entry = entriesByNormalized.get(job);
+			return entry ? getAshbyJobSearchText(entry.raw) : '';
+		},
+		(job) => {
+			const entry = entriesByNormalized.get(job);
+			return entry ? getAshbyJobExtraLocations(entry.raw) : [];
+		},
+	);
 
 	return filtered
 		.map((job) => entriesByNormalized.get(job))
 		.filter((entry): entry is AshbyJobEntry => entry !== undefined);
+}
+
+export function filterAshbyJobs(
+	rawJobs: readonly AshbyJob[],
+	jobBoardName: string,
+	options: JobFilterOptions = {},
+): AshbyJobEntry[] {
+	const entries: AshbyJobEntry[] = rawJobs.map((raw) => {
+		const normalized = normalizeAshbyJob(raw, jobBoardName);
+		return {
+			id: normalized.id,
+			board: jobBoardName,
+			normalized,
+			raw,
+		};
+	});
+
+	return filterAshbyJobEntries(entries, options);
 }
 
 export function extractFilterOptions(filters: IDataObject | undefined): JobFilterOptions {
@@ -123,11 +170,21 @@ export function extractFilterOptions(filters: IDataObject | undefined): JobFilte
 
 	return {
 		keyword: typeof filters.keyword === 'string' ? filters.keyword : undefined,
+		excludeKeywords:
+			typeof filters.excludeKeywords === 'string' ? filters.excludeKeywords : undefined,
 		location: typeof filters.location === 'string' ? filters.location : undefined,
 		department: typeof filters.department === 'string' ? filters.department : undefined,
 		remoteOnly: filters.remoteOnly === true,
 		limit: typeof filters.limit === 'number' ? filters.limit : undefined,
 	};
+}
+
+export function extractIgnoreBoardErrors(filters: IDataObject | undefined): boolean | undefined {
+	if (!filters || typeof filters.ignoreBoardErrors !== 'boolean') {
+		return undefined;
+	}
+
+	return filters.ignoreBoardErrors;
 }
 
 export function getHttpStatusCode(error: unknown): number | undefined {
@@ -175,17 +232,13 @@ export function throwAshbyApiError(
 		throw new NodeApiError(node, error as JsonObject, {
 			message: `Ashby job board "${jobBoardName}" was not found (HTTP 404)`,
 			description:
-				'Check that the Job Board Name matches a valid public Ashby board slug (e.g. "n8n", "linear", "notion").',
+				'Check that the Job Board Name matches a valid public Ashby board slug (e.g. "n8n", "linear", "notion", "DeepL").',
 			httpCode: '404',
 			itemIndex,
 		});
 	}
 
-	if (error instanceof NodeApiError || error instanceof NodeOperationError) {
-		throw error;
-	}
-
-	throw new NodeApiError(node, error as JsonObject, { itemIndex });
+	rethrowNodeError(node, error, itemIndex);
 }
 
 export async function fetchAshbyBoardJobs(
@@ -215,4 +268,44 @@ export async function fetchAshbyBoardJobs(
 	} catch (error) {
 		throwAshbyApiError(context.getNode(), error, trimmedBoard, itemIndex);
 	}
+}
+
+export async function fetchAshbyBoardsJobs(
+	context: IExecuteFunctions | IPollFunctions,
+	rawBoardNames: string,
+	includeCompensation: boolean,
+	ignoreBoardErrorsOverride?: boolean,
+	itemIndex?: number,
+): Promise<AshbyJobEntry[]> {
+	const boards = parseBoardList(rawBoardNames, { caseSensitive: true });
+	if (boards.length === 0) {
+		throw new NodeOperationError(context.getNode(), 'Job Board Name(s) is required', {
+			itemIndex,
+		});
+	}
+
+	const ignoreBoardErrors = ignoreBoardErrorsOverride ?? boards.length > 1;
+	const entries: AshbyJobEntry[] = [];
+
+	for (const board of boards) {
+		try {
+			const rawJobs = await fetchAshbyBoardJobs(context, board, includeCompensation, itemIndex);
+			for (const raw of rawJobs) {
+				const normalized = normalizeAshbyJob(raw, board);
+				entries.push({
+					id: normalized.id,
+					board,
+					normalized,
+					raw,
+				});
+			}
+		} catch (error) {
+			if (ignoreBoardErrors) {
+				continue;
+			}
+			rethrowNodeError(context.getNode(), error, itemIndex);
+		}
+	}
+
+	return entries;
 }

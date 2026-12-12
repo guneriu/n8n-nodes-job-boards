@@ -15,6 +15,7 @@ export interface NormalizedJob {
 
 export interface JobFilterOptions {
 	keyword?: string;
+	excludeKeywords?: string;
 	location?: string;
 	department?: string;
 	remoteOnly?: boolean;

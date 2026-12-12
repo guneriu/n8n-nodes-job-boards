@@ -95,6 +95,23 @@ export function isGreenhouseJobRemote(job: GreenhouseJob): boolean {
 	return false;
 }
 
+export function getGreenhouseOfficeLocations(job?: GreenhouseJob): string[] {
+	if (!job || !Array.isArray(job.offices)) {
+		return [];
+	}
+
+	const locations: string[] = [];
+	for (const office of job.offices) {
+		if (office.name) {
+			locations.push(office.name);
+		}
+		if (office.location) {
+			locations.push(office.location);
+		}
+	}
+	return locations;
+}
+
 export function normalizeGreenhouseJob(job: GreenhouseJob, boardToken: string): NormalizedJob {
 	return {
 		source: 'greenhouse',
@@ -145,6 +162,10 @@ export function toGreenhouseError(
 	error: unknown,
 	context: GreenhouseErrorContext,
 ): NodeApiError | NodeOperationError {
+	if (error instanceof NodeApiError || error instanceof NodeOperationError) {
+		return error;
+	}
+
 	const statusCode = extractHttpStatusCode(error);
 	const errorPayload: JsonObject =
 		error && typeof error === 'object'
@@ -169,10 +190,6 @@ export function toGreenhouseError(
 			httpCode: '404',
 			itemIndex: context.itemIndex,
 		});
-	}
-
-	if (error instanceof NodeApiError || error instanceof NodeOperationError) {
-		return error;
 	}
 
 	return new NodeApiError(node, errorPayload, {

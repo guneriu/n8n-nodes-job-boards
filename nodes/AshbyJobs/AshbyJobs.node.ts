@@ -8,8 +8,10 @@ import type {
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 import {
 	extractFilterOptions,
+	extractIgnoreBoardErrors,
 	fetchAshbyBoardJobs,
-	filterAshbyJobs,
+	fetchAshbyBoardsJobs,
+	filterAshbyJobEntries,
 	normalizeAshbyJob,
 	rethrowNodeError,
 } from './helpers';
@@ -22,7 +24,7 @@ export class AshbyJobs implements INodeType {
 		group: ['transform'],
 		version: 1,
 		subtitle: '={{$parameter["operation"] + ": " + $parameter["resource"]}}',
-		description: 'Fetch and search public job postings from Ashby job boards',
+		description: 'Fetch and search public job postings from one or more Ashby job boards',
 		defaults: {
 			name: 'Ashby Jobs',
 		},
@@ -64,11 +66,27 @@ export class AshbyJobs implements INodeType {
 					{
 						name: 'Get Many',
 						value: 'getAll',
-						description: 'Search or get many job postings from an Ashby board',
+						description: 'Search or get many job postings from one or more Ashby boards',
 						action: 'Get many jobs',
 					},
 				],
 				default: 'getAll',
+			},
+			{
+				displayName: 'Job Board Name(s)',
+				name: 'jobBoardName',
+				type: 'string',
+				required: true,
+				default: '',
+				placeholder: 'e.g. n8n, black-forest-labs, langdock, clickhouse, DeepL',
+				displayOptions: {
+					show: {
+						resource: ['job'],
+						operation: ['getAll'],
+					},
+				},
+				description:
+					'Single Ashby board slug or comma-separated list of board slugs from https://jobs.ashbyhq.com/{jobBoardName} (case-sensitive, e.g. DeepL)',
 			},
 			{
 				displayName: 'Job Board Name',
@@ -77,6 +95,12 @@ export class AshbyJobs implements INodeType {
 				required: true,
 				default: '',
 				placeholder: 'e.g. n8n',
+				displayOptions: {
+					show: {
+						resource: ['job'],
+						operation: ['get'],
+					},
+				},
 				description:
 					'The public Ashby job board name from https://jobs.ashbyhq.com/{jobBoardName}',
 			},
@@ -135,19 +159,39 @@ export class AshbyJobs implements INodeType {
 				},
 				options: [
 					{
-						displayName: 'Department',
+						displayName: 'Departments',
 						name: 'department',
 						type: 'string',
 						default: '',
-						description: 'Filter jobs whose department or team contains this text',
+						placeholder: 'e.g. Engineering, Platform',
+						description:
+							'Comma-separated department or team names (case-insensitive OR substring match)',
 					},
 					{
-						displayName: 'Keyword',
+						displayName: 'Exclude Keywords',
+						name: 'excludeKeywords',
+						type: 'string',
+						default: '',
+						placeholder: 'e.g. Intern, Working Student, C1 German',
+						description:
+							'Comma-separated keywords to exclude (case-insensitive NOT match against job title and description)',
+					},
+					{
+						displayName: 'Ignore Board Errors',
+						name: 'ignoreBoardErrors',
+						type: 'boolean',
+						default: true,
+						description:
+							'Whether to skip failing or 404 boards in a multi-board batch instead of failing the entire request (defaults to true when multiple boards are provided)',
+					},
+					{
+						displayName: 'Keywords',
 						name: 'keyword',
 						type: 'string',
 						default: '',
+						placeholder: 'e.g. Staff, Principal, Platform, SRE',
 						description:
-							'Case-insensitive keyword matched against job title, department, location, and description',
+							'Comma-separated keywords (case-insensitive OR match against job title, department, location, and description)',
 					},
 					{
 						displayName: 'Limit',
@@ -160,11 +204,13 @@ export class AshbyJobs implements INodeType {
 						description: 'Max number of results to return',
 					},
 					{
-						displayName: 'Location',
+						displayName: 'Locations',
 						name: 'location',
 						type: 'string',
 						default: '',
-						description: 'Filter jobs whose location contains this text',
+						placeholder: 'e.g. Berlin, Germany, Remote',
+						description:
+							'Comma-separated locations (case-insensitive OR substring match against primary and secondary locations)',
 					},
 					{
 						displayName: 'Remote Only',
@@ -186,15 +232,22 @@ export class AshbyJobs implements INodeType {
 			try {
 				const resource = this.getNodeParameter('resource', i) as string;
 				const operation = this.getNodeParameter('operation', i) as string;
-				const jobBoardName = (this.getNodeParameter('jobBoardName', i) as string).trim();
+				const jobBoardName = this.getNodeParameter('jobBoardName', i) as string;
 				const includeCompensation = this.getNodeParameter('includeCompensation', i, true) as boolean;
 				const simplify = this.getNodeParameter('simplify', i, true) as boolean;
 
 				if (resource === 'job' && operation === 'getAll') {
 					const rawFilters = this.getNodeParameter('filters', i, {}) as IDataObject;
 					const filterOptions = extractFilterOptions(rawFilters);
-					const rawJobs = await fetchAshbyBoardJobs(this, jobBoardName, includeCompensation, i);
-					const matchedEntries = filterAshbyJobs(rawJobs, jobBoardName, filterOptions);
+					const ignoreBoardErrors = extractIgnoreBoardErrors(rawFilters);
+					const allEntries = await fetchAshbyBoardsJobs(
+						this,
+						jobBoardName,
+						includeCompensation,
+						ignoreBoardErrors,
+						i,
+					);
+					const matchedEntries = filterAshbyJobEntries(allEntries, filterOptions);
 
 					for (const entry of matchedEntries) {
 						returnData.push({
@@ -203,6 +256,7 @@ export class AshbyJobs implements INodeType {
 						});
 					}
 				} else if (resource === 'job' && operation === 'get') {
+					const trimmedBoard = jobBoardName.trim();
 					const jobId = (this.getNodeParameter('jobId', i) as string).trim();
 					if (!jobId) {
 						throw new NodeOperationError(this.getNode(), 'Job ID is required', {
@@ -210,18 +264,18 @@ export class AshbyJobs implements INodeType {
 						});
 					}
 
-					const rawJobs = await fetchAshbyBoardJobs(this, jobBoardName, includeCompensation, i);
+					const rawJobs = await fetchAshbyBoardJobs(this, trimmedBoard, includeCompensation, i);
 					const match = rawJobs.find((job) => String(job.id) === jobId);
 
 					if (!match) {
 						throw new NodeOperationError(
 							this.getNode(),
-							`Job with ID "${jobId}" was not found on Ashby board "${jobBoardName}"`,
+							`Job with ID "${jobId}" was not found on Ashby board "${trimmedBoard}"`,
 							{ itemIndex: i },
 						);
 					}
 
-					const output = simplify ? normalizeAshbyJob(match, jobBoardName) : match;
+					const output = simplify ? normalizeAshbyJob(match, trimmedBoard) : match;
 					returnData.push({
 						json: output as unknown as IDataObject,
 						pairedItem: { item: i },

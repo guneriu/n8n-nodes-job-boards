@@ -16,6 +16,7 @@ const SAMPLE_JOBS: AshbyJob[] = [
 		id: 'job-1',
 		title: 'Staff Platform Engineer, Agentic Engineering',
 		location: 'Berlin, Germany',
+		secondaryLocations: [{ location: 'Munich, Germany' }, { locationName: 'London, UK' }],
 		isRemote: true,
 		department: 'Engineering',
 		team: 'Platform',
@@ -57,6 +58,34 @@ const SAMPLE_JOBS: AshbyJob[] = [
 		jobUrl: 'https://jobs.ashbyhq.com/n8n/job-3',
 		publishedAt: null,
 		descriptionPlain: 'Work on Node.js runtime performance and PostgreSQL.',
+	},
+];
+
+const DEEPL_JOBS: AshbyJob[] = [
+	{
+		id: 'job-1', // Intentionally collides with n8n's job-1 to test composite dedup
+		title: 'Principal SRE, Translation Infrastructure',
+		location: 'Cologne, Germany',
+		secondaryLocations: [{ location: 'Berlin, Germany' }],
+		isRemote: true,
+		department: 'Infrastructure',
+		compensation: {
+			compensationTierSummary: '€165K – €190K',
+		},
+		jobUrl: 'https://jobs.ashbyhq.com/DeepL/job-1',
+		publishedAt: '2026-12-05T09:00:00Z',
+		descriptionPlain: 'Own global Kubernetes reliability.',
+	},
+	{
+		id: 'deepl-intern',
+		title: 'Working Student - Platform Engineering',
+		location: 'Berlin, Germany',
+		isRemote: false,
+		department: 'Engineering',
+		compensation: null,
+		jobUrl: 'https://jobs.ashbyhq.com/DeepL/deepl-intern',
+		publishedAt: '2026-12-06T09:00:00Z',
+		descriptionPlain: 'Part-time intern role supporting platform tooling.',
 	},
 ];
 
@@ -239,6 +268,155 @@ describe('AshbyJobs node', () => {
 		expect(results[0].json).toEqual(SAMPLE_JOBS[0]);
 	});
 
+	it('aggregates multiple comma-separated boards preserving exact casing and applies limit after merge', async () => {
+		const httpRequest = vi.fn().mockImplementation(async (req: { url: string }) => {
+			if (req.url.endsWith('/n8n')) {
+				return { jobs: SAMPLE_JOBS };
+			}
+			if (req.url.endsWith('/DeepL')) {
+				return { jobs: DEEPL_JOBS };
+			}
+			throw { statusCode: 404, message: 'Not Found' };
+		});
+
+		const { context } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: ' n8n, DeepL , n8n , ',
+				includeCompensation: true,
+				simplify: true,
+				filters: { limit: 4 },
+			},
+			httpRequest,
+		});
+
+		const [results] = await node.execute.call(context);
+
+		expect(httpRequest).toHaveBeenCalledTimes(2);
+		expect(httpRequest).toHaveBeenNthCalledWith(
+			1,
+			expect.objectContaining({ url: 'https://api.ashbyhq.com/posting-api/job-board/n8n' }),
+		);
+		expect(httpRequest).toHaveBeenNthCalledWith(
+			2,
+			expect.objectContaining({ url: 'https://api.ashbyhq.com/posting-api/job-board/DeepL' }),
+		);
+		expect(results).toHaveLength(4);
+		expect(results.map((r) => `${r.json.board}:${r.json.id}`)).toEqual([
+			'n8n:job-1',
+			'n8n:job-2',
+			'n8n:job-3',
+			'DeepL:job-1',
+		]);
+	});
+
+	it('skips 404 boards by default in multi-board batches (ignoreBoardErrors) and returns valid boards', async () => {
+		const httpRequest = vi.fn().mockImplementation(async (req: { url: string }) => {
+			if (req.url.endsWith('/n8n')) {
+				return { jobs: [SAMPLE_JOBS[0]] };
+			}
+			if (req.url.endsWith('/DeepL')) {
+				return { jobs: [DEEPL_JOBS[0]] };
+			}
+			throw { statusCode: 404, message: 'Not Found' };
+		});
+
+		const { context } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: 'n8n, does-not-exist, DeepL',
+				simplify: true,
+				filters: {},
+			},
+			httpRequest,
+		});
+
+		const [results] = await node.execute.call(context);
+		expect(results).toHaveLength(2);
+		expect(results.map((r) => r.json.board)).toEqual(['n8n', 'DeepL']);
+	});
+
+	it('throws on 404 in multi-board batch when ignoreBoardErrors is explicitly false', async () => {
+		const httpRequest = vi.fn().mockImplementation(async (req: { url: string }) => {
+			if (req.url.endsWith('/n8n')) {
+				return { jobs: [SAMPLE_JOBS[0]] };
+			}
+			throw { statusCode: 404, message: 'Not Found' };
+		});
+
+		const { context } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: 'n8n, missing-board',
+				simplify: true,
+				filters: { ignoreBoardErrors: false },
+			},
+			httpRequest,
+		});
+
+		await expect(node.execute.call(context)).rejects.toThrow(NodeApiError);
+		await expect(node.execute.call(context)).rejects.toThrow(/missing-board/);
+	});
+
+	it('filters by multi-keyword OR, excludeKeywords NOT, multi-location OR (including secondaryLocations), multi-department OR, and remoteOnly', async () => {
+		const httpRequest = vi.fn().mockResolvedValue({ jobs: [...SAMPLE_JOBS, ...DEEPL_JOBS] });
+
+		// Multi-keyword OR + excludeKeywords NOT
+		const { context: kwCtx } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: 'n8n',
+				simplify: true,
+				filters: {
+					keyword: 'Platform, Designer',
+					excludeKeywords: 'Working Student, Intern',
+				},
+			},
+			httpRequest,
+		});
+		const [kwResults] = await node.execute.call(kwCtx);
+		expect(kwResults.map((r) => r.json.id)).toEqual(['job-1', 'job-2']);
+
+		// Multi-location OR matching secondaryLocations (location and locationName)
+		const { context: locCtx } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: 'n8n',
+				simplify: true,
+				filters: {
+					location: 'London, San Francisco',
+				},
+			},
+			httpRequest,
+		});
+		const [locResults] = await node.execute.call(locCtx);
+		expect(locResults.map((r) => r.json.id)).toEqual(['job-1', 'job-2']);
+
+		// Multi-department OR + remoteOnly
+		const { context: deptCtx } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: 'n8n',
+				simplify: true,
+				filters: {
+					department: 'Infrastructure, Design',
+					remoteOnly: true,
+				},
+			},
+			httpRequest,
+		});
+		const [deptResults] = await node.execute.call(deptCtx);
+		expect(deptResults.map((r) => r.json.title)).toEqual([
+			'Principal SRE, Translation Infrastructure',
+		]);
+	});
+
 	it('filters by keyword matching descriptionPlain and descriptionHtml', async () => {
 		const httpRequest = vi.fn().mockResolvedValue({ jobs: SAMPLE_JOBS });
 		const { context: plainCtx } = createExecuteContext({
@@ -270,43 +448,6 @@ describe('AshbyJobs node', () => {
 		const [htmlResults] = await node.execute.call(htmlCtx);
 		expect(htmlResults).toHaveLength(1);
 		expect(htmlResults[0].json.id).toBe('job-2');
-	});
-
-	it('filters by location, department, remoteOnly, and limit', async () => {
-		const httpRequest = vi.fn().mockResolvedValue({ jobs: SAMPLE_JOBS });
-		const { context } = createExecuteContext({
-			params: {
-				resource: 'job',
-				operation: 'getAll',
-				jobBoardName: 'n8n',
-				simplify: true,
-				filters: {
-					department: 'engineering',
-					remoteOnly: true,
-					limit: 1,
-				},
-			},
-			httpRequest,
-		});
-
-		const [results] = await node.execute.call(context);
-		expect(results).toHaveLength(1);
-		expect(results[0].json.id).toBe('job-1');
-
-		const { context: locCtx } = createExecuteContext({
-			params: {
-				resource: 'job',
-				operation: 'getAll',
-				jobBoardName: 'n8n',
-				simplify: true,
-				filters: { location: 'san francisco' },
-			},
-			httpRequest,
-		});
-
-		const [locResults] = await node.execute.call(locCtx);
-		expect(locResults).toHaveLength(1);
-		expect(locResults[0].json.id).toBe('job-2');
 	});
 
 	it('gets a single job by ID and throws when not found', async () => {
@@ -345,7 +486,7 @@ describe('AshbyJobs node', () => {
 		await expect(node.execute.call(missingCtx)).rejects.toThrow(/does-not-exist/);
 	});
 
-	it('throws a clear NodeApiError on HTTP 404 for an invalid board name', async () => {
+	it('throws a clear NodeApiError on HTTP 404 for a single invalid board name', async () => {
 		const httpRequest = vi.fn().mockRejectedValue({
 			statusCode: 404,
 			message: 'Not Found',
@@ -392,7 +533,7 @@ describe('AshbyJobs node', () => {
 describe('AshbyJobsTrigger node', () => {
 	const trigger = new AshbyJobsTrigger();
 
-	it('emits all matching jobs on initial poll and persists seenIds', async () => {
+	it('emits all matching jobs on initial poll and persists composite board:id seenIds', async () => {
 		const httpRequest = vi.fn().mockResolvedValue({ jobs: SAMPLE_JOBS.slice(0, 2) });
 		const staticData: Record<string, unknown> = {};
 		const { context } = createPollContext({
@@ -412,15 +553,23 @@ describe('AshbyJobsTrigger node', () => {
 		expect(result).not.toBeNull();
 		expect(result?.[0]).toHaveLength(2);
 		expect(result?.[0].map((item) => item.json.id)).toEqual(['job-1', 'job-2']);
-		expect(staticData.seenIds).toEqual(['job-1', 'job-2']);
+		expect(staticData.seenIds).toEqual(['n8n:job-1', 'n8n:job-2']);
 	});
 
-	it('deduplicates previously seen jobs and emits only new postings', async () => {
-		const httpRequest = vi.fn().mockResolvedValue({ jobs: SAMPLE_JOBS });
-		const staticData: Record<string, unknown> = { seenIds: ['job-1', 'job-2'] };
+	it('deduplicates multi-board jobs by board:id so identical IDs on different boards do not collide', async () => {
+		const httpRequest = vi.fn().mockImplementation(async (req: { url: string }) => {
+			if (req.url.endsWith('/n8n')) {
+				return { jobs: [SAMPLE_JOBS[0]] }; // id: job-1
+			}
+			if (req.url.endsWith('/DeepL')) {
+				return { jobs: [DEEPL_JOBS[0]] }; // id: job-1
+			}
+			throw { statusCode: 404, message: 'Not Found' };
+		});
+		const staticData: Record<string, unknown> = { seenIds: ['n8n:job-1'] };
 		const { context } = createPollContext({
 			params: {
-				jobBoardName: 'n8n',
+				jobBoardName: 'n8n, DeepL',
 				includeCompensation: true,
 				simplify: true,
 				filters: {},
@@ -434,13 +583,16 @@ describe('AshbyJobsTrigger node', () => {
 
 		expect(result).not.toBeNull();
 		expect(result?.[0]).toHaveLength(1);
-		expect(result?.[0][0].json.id).toBe('job-3');
-		expect(staticData.seenIds).toEqual(['job-1', 'job-2', 'job-3']);
+		expect(result?.[0][0].json).toMatchObject({
+			board: 'DeepL',
+			id: 'job-1',
+		});
+		expect(staticData.seenIds).toEqual(['n8n:job-1', 'DeepL:job-1']);
 	});
 
 	it('returns null when no new jobs are found', async () => {
 		const httpRequest = vi.fn().mockResolvedValue({ jobs: SAMPLE_JOBS.slice(0, 2) });
-		const staticData: Record<string, unknown> = { seenIds: ['job-1', 'job-2'] };
+		const staticData: Record<string, unknown> = { seenIds: ['n8n:job-1', 'n8n:job-2'] };
 		const { context } = createPollContext({
 			params: {
 				jobBoardName: 'n8n',
@@ -456,12 +608,12 @@ describe('AshbyJobsTrigger node', () => {
 		const result = await trigger.poll.call(context);
 
 		expect(result).toBeNull();
-		expect(staticData.seenIds).toEqual(['job-1', 'job-2']);
+		expect(staticData.seenIds).toEqual(['n8n:job-1', 'n8n:job-2']);
 	});
 
 	it('returns latest matching jobs in manual mode without mutating seenIds', async () => {
 		const httpRequest = vi.fn().mockResolvedValue({ jobs: SAMPLE_JOBS });
-		const staticData: Record<string, unknown> = { seenIds: ['job-1'] };
+		const staticData: Record<string, unknown> = { seenIds: ['n8n:job-1'] };
 		const { context } = createPollContext({
 			params: {
 				jobBoardName: 'n8n',
@@ -479,6 +631,6 @@ describe('AshbyJobsTrigger node', () => {
 		expect(result).not.toBeNull();
 		expect(result?.[0]).toHaveLength(2);
 		expect(result?.[0].map((item) => item.json.id)).toEqual(['job-1', 'job-3']);
-		expect(staticData.seenIds).toEqual(['job-1']);
+		expect(staticData.seenIds).toEqual(['n8n:job-1']);
 	});
 });
