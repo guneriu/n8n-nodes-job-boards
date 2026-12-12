@@ -1,0 +1,484 @@
+import { describe, expect, it, vi } from 'vitest';
+import type {
+	IDataObject,
+	IExecuteFunctions,
+	INode,
+	INodeExecutionData,
+	IPollFunctions,
+} from 'n8n-workflow';
+import { NodeApiError, NodeOperationError } from 'n8n-workflow';
+import { AshbyJobs } from '../nodes/AshbyJobs/AshbyJobs.node';
+import { AshbyJobsTrigger } from '../nodes/AshbyJobs/AshbyJobsTrigger.node';
+import { normalizeAshbyJob, type AshbyJob } from '../nodes/AshbyJobs/helpers';
+
+const SAMPLE_JOBS: AshbyJob[] = [
+	{
+		id: 'job-1',
+		title: 'Staff Platform Engineer, Agentic Engineering',
+		location: 'Berlin, Germany',
+		isRemote: true,
+		department: 'Engineering',
+		team: 'Platform',
+		compensation: {
+			compensationTierSummary: '€159.4K – €175.3K',
+			scrapeableCompensationSalarySummary: '€160K',
+		},
+		jobUrl: 'https://jobs.ashbyhq.com/n8n/job-1',
+		applyUrl: 'https://jobs.ashbyhq.com/n8n/job-1/application',
+		publishedAt: '2026-12-01T10:00:00Z',
+		descriptionPlain: 'Build scalable distributed workflows with TypeScript and Kubernetes.',
+		descriptionHtml: '<p>Build scalable distributed workflows with TypeScript and Kubernetes.</p>',
+	},
+	{
+		id: 'job-2',
+		title: 'Product Designer',
+		location: 'San Francisco, CA',
+		isRemote: false,
+		department: null,
+		team: 'Design',
+		compensation: {
+			compensationTierSummary: null,
+			scrapeableCompensationSalarySummary: '$140K – $170K',
+		},
+		jobUrl: null,
+		applyUrl: 'https://jobs.ashbyhq.com/n8n/job-2/application',
+		publishedAt: '2026-12-02T12:00:00Z',
+		descriptionPlain: 'Craft intuitive visual workflow editors.',
+		descriptionHtml: '<p>Craft intuitive visual workflow editors with Figma.</p>',
+	},
+	{
+		id: 'job-3',
+		title: 'Senior Backend Engineer',
+		location: 'Remote - Europe',
+		isRemote: true,
+		department: 'Engineering',
+		team: 'Core',
+		compensation: null,
+		jobUrl: 'https://jobs.ashbyhq.com/n8n/job-3',
+		publishedAt: null,
+		descriptionPlain: 'Work on Node.js runtime performance and PostgreSQL.',
+	},
+];
+
+function createMockNode(name = 'Ashby Jobs', type = 'n8n-nodes-job-boards.ashbyJobs'): INode {
+	return {
+		id: 'node-1',
+		name,
+		type,
+		typeVersion: 1,
+		position: [0, 0],
+		parameters: {},
+	};
+}
+
+interface ExecuteMockOptions {
+	params: Record<string, unknown>;
+	items?: INodeExecutionData[];
+	httpRequest?: ReturnType<typeof vi.fn>;
+	continueOnFail?: boolean;
+}
+
+function createExecuteContext(options: ExecuteMockOptions): {
+	context: IExecuteFunctions;
+	httpRequest: ReturnType<typeof vi.fn>;
+} {
+	const httpRequest = options.httpRequest ?? vi.fn();
+	const items = options.items ?? [{ json: {} }];
+	const node = createMockNode();
+
+	const context = {
+		getInputData: () => items,
+		getNode: () => node,
+		continueOnFail: () => Boolean(options.continueOnFail),
+		getNodeParameter: (name: string, _itemIndex: number, fallback?: unknown) => {
+			if (name in options.params) {
+				return options.params[name];
+			}
+			return fallback;
+		},
+		helpers: {
+			httpRequest,
+		},
+	} as unknown as IExecuteFunctions;
+
+	return { context, httpRequest };
+}
+
+interface PollMockOptions {
+	params: Record<string, unknown>;
+	httpRequest?: ReturnType<typeof vi.fn>;
+	staticData?: Record<string, unknown>;
+	mode?: 'manual' | 'trigger';
+}
+
+function createPollContext(options: PollMockOptions): {
+	context: IPollFunctions;
+	httpRequest: ReturnType<typeof vi.fn>;
+	staticData: Record<string, unknown>;
+} {
+	const httpRequest = options.httpRequest ?? vi.fn();
+	const staticData = options.staticData ?? {};
+	const node = createMockNode('Ashby Jobs Trigger', 'n8n-nodes-job-boards.ashbyJobsTrigger');
+
+	const context = {
+		getNode: () => node,
+		getMode: () => options.mode ?? 'trigger',
+		getWorkflowStaticData: () => staticData,
+		getNodeParameter: (name: string, fallback?: unknown) => {
+			if (name in options.params) {
+				return options.params[name];
+			}
+			return fallback;
+		},
+		helpers: {
+			httpRequest,
+			returnJsonArray: (data: IDataObject[]) => data.map((json) => ({ json })),
+		},
+	} as unknown as IPollFunctions;
+
+	return { context, httpRequest, staticData };
+}
+
+describe('normalizeAshbyJob', () => {
+	it('normalizes full Ashby job payload including compensationTierSummary', () => {
+		const result = normalizeAshbyJob(SAMPLE_JOBS[0], 'n8n');
+		expect(result).toEqual({
+			source: 'ashby',
+			board: 'n8n',
+			id: 'job-1',
+			title: 'Staff Platform Engineer, Agentic Engineering',
+			location: 'Berlin, Germany',
+			isRemote: true,
+			department: 'Engineering',
+			compensation: '€159.4K – €175.3K',
+			url: 'https://jobs.ashbyhq.com/n8n/job-1',
+			publishedAt: '2026-12-01T10:00:00Z',
+		});
+	});
+
+	it('falls back to team, scrapeableCompensationSalarySummary, and applyUrl', () => {
+		const result = normalizeAshbyJob(SAMPLE_JOBS[1], 'n8n');
+		expect(result).toEqual({
+			source: 'ashby',
+			board: 'n8n',
+			id: 'job-2',
+			title: 'Product Designer',
+			location: 'San Francisco, CA',
+			isRemote: false,
+			department: 'Design',
+			compensation: '$140K – $170K',
+			url: 'https://jobs.ashbyhq.com/n8n/job-2/application',
+			publishedAt: '2026-12-02T12:00:00Z',
+		});
+	});
+
+	it('handles missing compensation and publishedAt gracefully', () => {
+		const result = normalizeAshbyJob(SAMPLE_JOBS[2], 'n8n');
+		expect(result.compensation).toBeNull();
+		expect(result.publishedAt).toBeNull();
+	});
+});
+
+describe('AshbyJobs node', () => {
+	const node = new AshbyJobs();
+
+	it('fetches and normalizes jobs by default (simplify: true)', async () => {
+		const httpRequest = vi.fn().mockResolvedValue({ jobs: SAMPLE_JOBS });
+		const { context } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: 'n8n',
+				includeCompensation: true,
+				simplify: true,
+				filters: {},
+			},
+			httpRequest,
+		});
+
+		const [results] = await node.execute.call(context);
+
+		expect(httpRequest).toHaveBeenCalledWith({
+			method: 'GET',
+			url: 'https://api.ashbyhq.com/posting-api/job-board/n8n',
+			qs: { includeCompensation: true },
+			json: true,
+		});
+		expect(results).toHaveLength(3);
+		expect(results[0].json).toMatchObject({
+			source: 'ashby',
+			board: 'n8n',
+			id: 'job-1',
+			compensation: '€159.4K – €175.3K',
+		});
+		expect(results[0].json).not.toHaveProperty('descriptionHtml');
+	});
+
+	it('returns raw Ashby payloads when simplify is false', async () => {
+		const httpRequest = vi.fn().mockResolvedValue({ jobs: SAMPLE_JOBS });
+		const { context } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: 'n8n',
+				includeCompensation: false,
+				simplify: false,
+				filters: {},
+			},
+			httpRequest,
+		});
+
+		const [results] = await node.execute.call(context);
+
+		expect(httpRequest).toHaveBeenCalledWith(
+			expect.objectContaining({
+				qs: { includeCompensation: false },
+			}),
+		);
+		expect(results).toHaveLength(3);
+		expect(results[0].json).toEqual(SAMPLE_JOBS[0]);
+	});
+
+	it('filters by keyword matching descriptionPlain and descriptionHtml', async () => {
+		const httpRequest = vi.fn().mockResolvedValue({ jobs: SAMPLE_JOBS });
+		const { context: plainCtx } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: 'n8n',
+				simplify: true,
+				filters: { keyword: 'kubernetes' },
+			},
+			httpRequest,
+		});
+
+		const [plainResults] = await node.execute.call(plainCtx);
+		expect(plainResults).toHaveLength(1);
+		expect(plainResults[0].json.id).toBe('job-1');
+
+		const { context: htmlCtx } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: 'n8n',
+				simplify: true,
+				filters: { keyword: 'figma' },
+			},
+			httpRequest,
+		});
+
+		const [htmlResults] = await node.execute.call(htmlCtx);
+		expect(htmlResults).toHaveLength(1);
+		expect(htmlResults[0].json.id).toBe('job-2');
+	});
+
+	it('filters by location, department, remoteOnly, and limit', async () => {
+		const httpRequest = vi.fn().mockResolvedValue({ jobs: SAMPLE_JOBS });
+		const { context } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: 'n8n',
+				simplify: true,
+				filters: {
+					department: 'engineering',
+					remoteOnly: true,
+					limit: 1,
+				},
+			},
+			httpRequest,
+		});
+
+		const [results] = await node.execute.call(context);
+		expect(results).toHaveLength(1);
+		expect(results[0].json.id).toBe('job-1');
+
+		const { context: locCtx } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: 'n8n',
+				simplify: true,
+				filters: { location: 'san francisco' },
+			},
+			httpRequest,
+		});
+
+		const [locResults] = await node.execute.call(locCtx);
+		expect(locResults).toHaveLength(1);
+		expect(locResults[0].json.id).toBe('job-2');
+	});
+
+	it('gets a single job by ID and throws when not found', async () => {
+		const httpRequest = vi.fn().mockResolvedValue({ jobs: SAMPLE_JOBS });
+		const { context: foundCtx } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'get',
+				jobBoardName: 'n8n',
+				jobId: 'job-2',
+				simplify: true,
+			},
+			httpRequest,
+		});
+
+		const [found] = await node.execute.call(foundCtx);
+		expect(found).toHaveLength(1);
+		expect(found[0].json).toMatchObject({
+			id: 'job-2',
+			title: 'Product Designer',
+			department: 'Design',
+		});
+
+		const { context: missingCtx } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'get',
+				jobBoardName: 'n8n',
+				jobId: 'does-not-exist',
+				simplify: true,
+			},
+			httpRequest,
+		});
+
+		await expect(node.execute.call(missingCtx)).rejects.toThrow(NodeOperationError);
+		await expect(node.execute.call(missingCtx)).rejects.toThrow(/does-not-exist/);
+	});
+
+	it('throws a clear NodeApiError on HTTP 404 for an invalid board name', async () => {
+		const httpRequest = vi.fn().mockRejectedValue({
+			statusCode: 404,
+			message: 'Not Found',
+		});
+		const { context } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: 'invalid-board-xyz',
+				simplify: true,
+				filters: {},
+			},
+			httpRequest,
+		});
+
+		await expect(node.execute.call(context)).rejects.toThrow(NodeApiError);
+		await expect(node.execute.call(context)).rejects.toThrow(/invalid-board-xyz/);
+	});
+
+	it('returns error item instead of throwing when continueOnFail is enabled', async () => {
+		const httpRequest = vi.fn().mockRejectedValue({
+			statusCode: 404,
+			message: 'Not Found',
+		});
+		const { context } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: 'missing-board',
+				simplify: true,
+				filters: {},
+			},
+			httpRequest,
+			continueOnFail: true,
+		});
+
+		const [results] = await node.execute.call(context);
+		expect(results).toHaveLength(1);
+		expect(results[0].json.error).toContain('missing-board');
+		expect(results[0].pairedItem).toEqual({ item: 0 });
+	});
+});
+
+describe('AshbyJobsTrigger node', () => {
+	const trigger = new AshbyJobsTrigger();
+
+	it('emits all matching jobs on initial poll and persists seenIds', async () => {
+		const httpRequest = vi.fn().mockResolvedValue({ jobs: SAMPLE_JOBS.slice(0, 2) });
+		const staticData: Record<string, unknown> = {};
+		const { context } = createPollContext({
+			params: {
+				jobBoardName: 'n8n',
+				includeCompensation: true,
+				simplify: true,
+				filters: {},
+			},
+			httpRequest,
+			staticData,
+			mode: 'trigger',
+		});
+
+		const result = await trigger.poll.call(context);
+
+		expect(result).not.toBeNull();
+		expect(result?.[0]).toHaveLength(2);
+		expect(result?.[0].map((item) => item.json.id)).toEqual(['job-1', 'job-2']);
+		expect(staticData.seenIds).toEqual(['job-1', 'job-2']);
+	});
+
+	it('deduplicates previously seen jobs and emits only new postings', async () => {
+		const httpRequest = vi.fn().mockResolvedValue({ jobs: SAMPLE_JOBS });
+		const staticData: Record<string, unknown> = { seenIds: ['job-1', 'job-2'] };
+		const { context } = createPollContext({
+			params: {
+				jobBoardName: 'n8n',
+				includeCompensation: true,
+				simplify: true,
+				filters: {},
+			},
+			httpRequest,
+			staticData,
+			mode: 'trigger',
+		});
+
+		const result = await trigger.poll.call(context);
+
+		expect(result).not.toBeNull();
+		expect(result?.[0]).toHaveLength(1);
+		expect(result?.[0][0].json.id).toBe('job-3');
+		expect(staticData.seenIds).toEqual(['job-1', 'job-2', 'job-3']);
+	});
+
+	it('returns null when no new jobs are found', async () => {
+		const httpRequest = vi.fn().mockResolvedValue({ jobs: SAMPLE_JOBS.slice(0, 2) });
+		const staticData: Record<string, unknown> = { seenIds: ['job-1', 'job-2'] };
+		const { context } = createPollContext({
+			params: {
+				jobBoardName: 'n8n',
+				includeCompensation: true,
+				simplify: true,
+				filters: {},
+			},
+			httpRequest,
+			staticData,
+			mode: 'trigger',
+		});
+
+		const result = await trigger.poll.call(context);
+
+		expect(result).toBeNull();
+		expect(staticData.seenIds).toEqual(['job-1', 'job-2']);
+	});
+
+	it('returns latest matching jobs in manual mode without mutating seenIds', async () => {
+		const httpRequest = vi.fn().mockResolvedValue({ jobs: SAMPLE_JOBS });
+		const staticData: Record<string, unknown> = { seenIds: ['job-1'] };
+		const { context } = createPollContext({
+			params: {
+				jobBoardName: 'n8n',
+				includeCompensation: true,
+				simplify: true,
+				filters: { remoteOnly: true, limit: 2 },
+			},
+			httpRequest,
+			staticData,
+			mode: 'manual',
+		});
+
+		const result = await trigger.poll.call(context);
+
+		expect(result).not.toBeNull();
+		expect(result?.[0]).toHaveLength(2);
+		expect(result?.[0].map((item) => item.json.id)).toEqual(['job-1', 'job-3']);
+		expect(staticData.seenIds).toEqual(['job-1']);
+	});
+});
