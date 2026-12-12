@@ -14,7 +14,7 @@
   "homepage": "https://github.com/guneriu/n8n-nodes-job-boards#readme",
   "author": {
     "name": "Ugur Guneri",
-    "email": "ugur.guneri@yiluhub.com"
+    "email": "guneriu@gmail.com"
   },
   "repository": {
     "type": "git",
@@ -44,7 +44,7 @@
   },
   "scripts": {
     "build": "tsc && node scripts/copy-icons.mjs",
-    "lint": "eslint .",
+    "lint": "n8n-node lint",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit"
