@@ -1,0 +1,14 @@
+{
+	"node": "n8n-nodes-job-boards.greenhouseJobs",
+	"nodeVersion": "1.0",
+	"codexVersion": "1.0",
+	"categories": ["Productivity", "Data & Storage"],
+	"alias": ["greenhouse", "jobs", "careers", "hiring", "recruiting", "ats", "job board"],
+	"resources": {
+		"primaryDocumentation": [
+			{
+				"url": "https://github.com/guneriu/n8n-nodes-job-boards#readme"
+			}
+		]
+	}
+}

@@ -52,6 +52,18 @@ npm link /absolute/path/to/n8n-nodes-job-boards
 N8N_CUSTOM_EXTENSIONS=/absolute/path/to/n8n-nodes-job-boards n8n start
 ```
 
+**Option C — Dockerized n8n (named volume at `/home/node/.n8n`)**
+
+```bash
+npm run build
+TGZ=$(npm pack | tail -n 1)
+docker exec -u node <n8n-container> mkdir -p /home/node/.n8n/custom
+docker cp "$TGZ" "<n8n-container>:/home/node/.n8n/custom/$TGZ"
+docker exec -u root <n8n-container> chown node:node "/home/node/.n8n/custom/$TGZ"
+docker exec -u node <n8n-container> sh -c "cd /home/node/.n8n/custom && ([ -f package.json ] || npm init -y) && npm install --omit=dev --omit=peer ./$TGZ"
+docker restart <n8n-container>
+```
+
 Restart n8n, open `http://localhost:5678`, and search for **Greenhouse Jobs** or **Ashby Jobs** in the node palette.
 
 ---
@@ -158,6 +170,28 @@ npm run test
 # Compile TypeScript and copy node SVG icons to dist/
 npm run build
 ```
+
+---
+
+## Compatibility
+
+- Tested with **n8n v3.5.6** (compatible with n8n Nodes API v1).
+- Requires **Node.js >= 20.0.0** for local development and building.
+
+---
+
+## Resources
+
+- [n8n Community Nodes Documentation](https://docs.n8n.io/integrations/community-nodes/)
+- [Greenhouse Job Board API](https://developers.greenhouse.io/job-board.html)
+- [Ashby Public Job Posting API](https://developers.ashbyhq.com/docs/public-job-posting-api)
+- [Contributing Guide](CONTRIBUTING.md) · [Agent & Developer Guide](AGENTS.md)
+
+---
+
+## Version History
+
+See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 ---
 

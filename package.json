@@ -20,6 +20,12 @@
     "type": "git",
     "url": "git+https://github.com/guneriu/n8n-nodes-job-boards.git"
   },
+  "bugs": {
+    "url": "https://github.com/guneriu/n8n-nodes-job-boards/issues"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "files": [
     "dist"
   ],

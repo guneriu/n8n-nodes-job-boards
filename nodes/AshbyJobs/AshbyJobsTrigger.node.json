@@ -1,0 +1,14 @@
+{
+	"node": "n8n-nodes-job-boards.ashbyJobsTrigger",
+	"nodeVersion": "1.0",
+	"codexVersion": "1.0",
+	"categories": ["Productivity", "Data & Storage"],
+	"alias": ["ashby", "ashbyhq", "jobs", "careers", "hiring", "recruiting", "ats", "trigger", "poll"],
+	"resources": {
+		"primaryDocumentation": [
+			{
+				"url": "https://github.com/guneriu/n8n-nodes-job-boards#readme"
+			}
+		]
+	}
+}
