@@ -4,7 +4,7 @@ Contributions are welcome — especially bug fixes, improved provider normalizat
 
 ## Prerequisites
 
-- Node.js 20 or 22
+- Node.js 24 or 26
 - npm 10+
 
 ## Development Setup

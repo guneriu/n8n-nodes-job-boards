@@ -195,7 +195,7 @@ npm run build
 ## Compatibility
 
 - Tested with **n8n v3.5.6** (compatible with n8n Nodes API v1).
-- Requires **Node.js >= 20.0.0** for local development and building.
+- Requires **Node.js >= 24.0.0** for local development and building.
 
 ---
 
