@@ -1,0 +1,54 @@
+{
+  "name": "n8n-nodes-job-boards",
+  "version": "0.1.0",
+  "description": "n8n community nodes for public Greenhouse and Ashby job board APIs (no credentials required)",
+  "keywords": [
+    "n8n-community-node-package",
+    "n8n",
+    "greenhouse",
+    "ashby",
+    "job-boards",
+    "ats"
+  ],
+  "license": "MIT",
+  "homepage": "https://github.com/guneriu/n8n-nodes-job-boards#readme",
+  "author": {
+    "name": "Ugur Guneri",
+    "email": "ugur.guneri@yiluhub.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/guneriu/n8n-nodes-job-boards.git"
+  },
+  "files": [
+    "dist"
+  ],
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  },
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": true,
+    "nodes": [
+      "dist/nodes/GreenhouseJobs/GreenhouseJobs.node.js",
+      "dist/nodes/GreenhouseJobs/GreenhouseJobsTrigger.node.js",
+      "dist/nodes/AshbyJobs/AshbyJobs.node.js",
+      "dist/nodes/AshbyJobs/AshbyJobsTrigger.node.js"
+    ]
+  },
+  "scripts": {
+    "build": "tsc && node scripts/copy-icons.mjs",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@n8n/node-cli": "^1.5.5",
+    "@types/node": "^22.15.0",
+    "eslint": "^9.29.0",
+    "n8n-workflow": "^3.5.3",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  }
+}
