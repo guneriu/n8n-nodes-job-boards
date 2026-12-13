@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-job-boards",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "n8n community nodes for public Greenhouse and Ashby job board APIs (no credentials required)",
   "keywords": [
     "n8n-community-node-package",
@@ -49,6 +49,7 @@
   "scripts": {
     "build": "tsc && node scripts/copy-icons.mjs",
     "lint": "n8n-node lint",
+    "scan": "npx -y @n8n/scan-community-package@beta .",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit"

@@ -4,6 +4,14 @@ All notable changes to `n8n-nodes-job-boards` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - 2026-12-13
+
+### Changed
+- **Bounded `Get Many` defaults (`Return All` + `Limit`):** Added top-level **Return All** (`returnAll`, default `false`) and promoted **Limit** (`limit`, default `50`) to top-level parameters on `Ashby Jobs` and `Greenhouse Jobs` (`Job → Get Many`), with backward-compatible runtime fallback to `filters.limit`, preventing unbounded board dumps in workflows and AI Agent tool calls.
+- **Opt-in description keyword search (`Search Descriptions`):** Added **Search Descriptions** (`searchDescriptions`, default `false`) to `Filters` on both action and trigger nodes. `Keywords` now matches job title, department, and location only by default to avoid description boilerplate false positives, while `Exclude Keywords` continues matching descriptions.
+- **AI Agent (`$fromAI`) & 404 UX improvements:** Updated parameter descriptions on `Get Many` to instruct LLMs to batch multiple companies into a single comma-separated call, keep limits small, and avoid clearing all filters. Improved single-board HTTP 404 error messages on both providers to advise agents not to retry the same slug/token and to try the other ATS instead.
+- **Safe `limit` coercion:** Coerced `filters.limit` numerically in `filterJobs()` so stringified numbers from expressions or LLM tool calls are handled reliably.
+
 ## [0.2.2] - 2026-12-13
 
 ### Fixed

@@ -64,8 +64,11 @@ npm run lint       # ESLint with @n8n/node-cli/eslint community-node rules
 npm run typecheck  # tsc --noEmit
 npm run test       # vitest run
 npm run build      # tsc && node scripts/copy-icons.mjs
+npm run scan       # @n8n/scan-community-package@beta local pre-publish security scan
 npm pack --dry-run # Verify published tarball only contains dist/, README.md, LICENSE, package.json
 ```
+
+After publishing to npm, also run `npx @n8n/scan-community-package@beta n8n-nodes-job-boards` to verify npm provenance and attested source checks.
 
 ## Testing Against Local Docker n8n
 

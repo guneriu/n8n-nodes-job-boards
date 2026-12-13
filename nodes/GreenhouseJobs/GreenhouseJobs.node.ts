@@ -26,6 +26,7 @@ interface GreenhouseFilterParams {
 	location?: string;
 	department?: string;
 	remoteOnly?: boolean;
+	searchDescriptions?: boolean;
 	limit?: number;
 	ignoreBoardErrors?: boolean;
 }
@@ -124,7 +125,7 @@ export class GreenhouseJobs implements INodeType {
 				default: '',
 				placeholder: 'grafanalabs, mozilla, elastic, nebius',
 				description:
-					'Single public Greenhouse board token or comma-separated list of board tokens (the slug in https://boards.greenhouse.io/{boardToken})',
+					'Public Greenhouse board token(s) from https://boards.greenhouse.io/{boardToken}. When searching multiple companies, always pass all tokens together in ONE comma-separated call (e.g. "stripe, anthropic, mozilla") instead of calling once per company.',
 				displayOptions: {
 					show: {
 						resource: ['job'],
@@ -178,6 +179,36 @@ export class GreenhouseJobs implements INodeType {
 				},
 			},
 			{
+				displayName: 'Return All',
+				name: 'returnAll',
+				type: 'boolean',
+				default: false,
+				description: 'Whether to return all results or only up to a given limit',
+				displayOptions: {
+					show: {
+						resource: ['job'],
+						operation: ['getAll'],
+					},
+				},
+			},
+			{
+				displayName: 'Limit',
+				name: 'limit',
+				type: 'number',
+				typeOptions: {
+					minValue: 1,
+				},
+				default: 50,
+				description: 'Max number of results to return',
+				displayOptions: {
+					show: {
+						resource: ['job'],
+						operation: ['getAll'],
+						returnAll: [false],
+					},
+				},
+			},
+			{
 				displayName: 'Filters',
 				name: 'filters',
 				type: 'collection',
@@ -223,17 +254,7 @@ export class GreenhouseJobs implements INodeType {
 						default: '',
 						placeholder: 'Staff, Principal, Platform, SRE',
 						description:
-							'Comma-separated case-insensitive OR keywords to match against job title, description, department, or location',
-					},
-					{
-						displayName: 'Limit',
-						name: 'limit',
-						type: 'number',
-						typeOptions: {
-							minValue: 1,
-						},
-						default: 50,
-						description: 'Max number of results to return',
+							'Comma-separated case-insensitive OR keywords matched against job title, department, and location (e.g. "Staff, Principal, SRE"). Keep concise; avoid clearing all filters to fetch an entire board.',
 					},
 					{
 						displayName: 'Locations',
@@ -250,6 +271,14 @@ export class GreenhouseJobs implements INodeType {
 						type: 'boolean',
 						default: false,
 						description: 'Whether to return only jobs detected as remote',
+					},
+					{
+						displayName: 'Search Descriptions',
+						name: 'searchDescriptions',
+						type: 'boolean',
+						default: false,
+						description:
+							'Whether to also match Keywords against full job descriptions (off by default to avoid boilerplate false positives)',
 					},
 				],
 			},
@@ -318,8 +347,13 @@ export class GreenhouseJobs implements INodeType {
 					const department =
 						filters.department ?? (this.getNodeParameter('department', itemIndex, '') as string);
 					const remoteOnly = filters.remoteOnly === true;
-					const limit =
-						filters.limit ?? (this.getNodeParameter('limit', itemIndex, 0) as number);
+					const searchDescriptions = filters.searchDescriptions === true;
+					const returnAll = this.getNodeParameter('returnAll', itemIndex, false) as boolean;
+					const limit = returnAll
+						? undefined
+						: ((this.getNodeParameter('limit', itemIndex, undefined) as number | undefined) ??
+							(filters as { limit?: number }).limit ??
+							50);
 					const ignoreBoardErrors =
 						typeof filters.ignoreBoardErrors === 'boolean'
 							? filters.ignoreBoardErrors
@@ -356,7 +390,15 @@ export class GreenhouseJobs implements INodeType {
 
 					const filteredJobs = filterJobs(
 						normalizedJobs,
-						{ keyword, excludeKeywords, location, department, remoteOnly, limit },
+						{
+							keyword,
+							excludeKeywords,
+							location,
+							department,
+							remoteOnly,
+							searchDescriptions,
+							limit,
+						},
 						(job) => rawByNormalized.get(job)?.content,
 						(job) => getGreenhouseOfficeLocations(rawByNormalized.get(job)),
 					);

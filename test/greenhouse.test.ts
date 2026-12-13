@@ -252,9 +252,8 @@ describe('GreenhouseJobs node', () => {
 				resource: 'job',
 				operation: 'getAll',
 				boardSlug: ' grafanalabs, mozilla , GRAFANALABS , ',
-				filters: {
-					limit: 3,
-				},
+				returnAll: false,
+				limit: 3,
 			},
 			httpRequest,
 		});
@@ -312,11 +311,79 @@ describe('GreenhouseJobs node', () => {
 		await expect(node.execute.call(strictCtx)).rejects.toThrow(/bad-board/);
 	});
 
-	it('filters by multi-keyword OR, excludeKeywords NOT, multi-location OR (with office locations), multi-department OR, remoteOnly, and limit', async () => {
+	it('caps results at 50 by default (returnAll: false), supports returnAll: true, explicit limit, and legacy filters.limit fallback', async () => {
+		const sixtyJobs: GreenhouseJob[] = Array.from({ length: 60 }, (_, idx) => ({
+			id: 5000 + idx,
+			title: `Software Engineer ${idx + 1}`,
+			location: { name: 'Remote' },
+			departments: [{ id: 10, name: 'Engineering' }],
+			absolute_url: `https://boards.greenhouse.io/grafanalabs/jobs/${5000 + idx}`,
+			content: '<p>Build things.</p>',
+		}));
+		const httpRequest = vi.fn().mockResolvedValue({ jobs: sixtyJobs });
+
+		// Default: returnAll false, limit defaults to 50
+		const defaultCtx = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				boardSlug: 'grafanalabs',
+			},
+			httpRequest,
+		});
+		const [defaultItems] = await node.execute.call(defaultCtx);
+		expect(defaultItems).toHaveLength(50);
+
+		// returnAll: true returns all 60 items even if limit is set
+		const returnAllCtx = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				boardSlug: 'grafanalabs',
+				returnAll: true,
+				limit: 10,
+			},
+			httpRequest,
+		});
+		const [allItems] = await node.execute.call(returnAllCtx);
+		expect(allItems).toHaveLength(60);
+
+		// Explicit top-level limit cap
+		const explicitLimitCtx = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				boardSlug: 'grafanalabs',
+				returnAll: false,
+				limit: 2,
+			},
+			httpRequest,
+		});
+		const [limitedItems] = await node.execute.call(explicitLimitCtx);
+		expect(limitedItems).toHaveLength(2);
+
+		// Legacy filters.limit fallback when top-level limit is omitted
+		const legacyLimitCtx = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				boardSlug: 'grafanalabs',
+				returnAll: false,
+				filters: {
+					limit: 4,
+				},
+			},
+			httpRequest,
+		});
+		const [legacyItems] = await node.execute.call(legacyLimitCtx);
+		expect(legacyItems).toHaveLength(4);
+	});
+
+	it('filters by multi-keyword OR, excludeKeywords NOT, multi-location OR (with office locations), multi-department OR, remoteOnly, searchDescriptions, and limit', async () => {
 		const httpRequest = vi.fn().mockResolvedValue({ jobs: sampleRawJobs });
 
-		// Multi-keyword OR (matches HTML content 'kubernetes' AND title 'Designer')
-		const keywordCtx = createExecuteContext({
+		// Default (searchDescriptions: false): ignores 'kubernetes' in HTML description, matches title 'Designer' only
+		const keywordDefaultCtx = createExecuteContext({
 			params: {
 				resource: 'job',
 				operation: 'getAll',
@@ -327,8 +394,24 @@ describe('GreenhouseJobs node', () => {
 			},
 			httpRequest,
 		});
-		const [keywordItems] = await node.execute.call(keywordCtx);
-		expect(keywordItems.map((i) => i.json.id)).toEqual(['1001', '1002']);
+		const [keywordDefaultItems] = await node.execute.call(keywordDefaultCtx);
+		expect(keywordDefaultItems.map((i) => i.json.id)).toEqual(['1002']);
+
+		// Opt-in searchDescriptions: true matches HTML content 'kubernetes' AND title 'Designer'
+		const keywordDescCtx = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				boardSlug: 'grafanalabs',
+				filters: {
+					keyword: 'kubernetes, designer',
+					searchDescriptions: true,
+				},
+			},
+			httpRequest,
+		});
+		const [keywordDescItems] = await node.execute.call(keywordDescCtx);
+		expect(keywordDescItems.map((i) => i.json.id)).toEqual(['1001', '1002']);
 
 		// excludeKeywords NOT (drops 1002 by title 'Designer' and 1003 by HTML content 'Intern')
 		const excludeCtx = createExecuteContext({
@@ -360,15 +443,16 @@ describe('GreenhouseJobs node', () => {
 		const [locationItems] = await node.execute.call(locationCtx);
 		expect(locationItems.map((i) => i.json.id)).toEqual(['1002', '1003']);
 
-		// Multi-department OR + limit
+		// Multi-department OR + top-level limit
 		const deptLimitCtx = createExecuteContext({
 			params: {
 				resource: 'job',
 				operation: 'getAll',
 				boardSlug: 'grafanalabs',
+				returnAll: false,
+				limit: 1,
 				filters: {
 					department: 'design, core engineering',
-					limit: 1,
 				},
 			},
 			httpRequest,
@@ -482,7 +566,9 @@ describe('GreenhouseJobs node', () => {
 		});
 
 		await expect(node.execute.call(boardCtx)).rejects.toThrow(NodeApiError);
-		await expect(node.execute.call(boardCtx)).rejects.toThrow(/does-not-exist/);
+		await expect(node.execute.call(boardCtx)).rejects.toThrow(
+			/Greenhouse job board "does-not-exist" was not found \(HTTP 404\).*do not retry the same token/,
+		);
 
 		const jobCtx = createExecuteContext({
 			params: {
@@ -673,6 +759,36 @@ describe('GreenhouseJobsTrigger node', () => {
 			httpRequest,
 		});
 
-		await expect(trigger.poll.call(context)).rejects.toThrow(/missing-board/);
+		await expect(trigger.poll.call(context)).rejects.toThrow(
+			/Greenhouse job board "missing-board" was not found \(HTTP 404\).*do not retry the same token/,
+		);
+	});
+
+	it('respects searchDescriptions in trigger poll (false by default, true when enabled)', async () => {
+		const httpRequest = vi.fn().mockResolvedValue({ jobs: sampleRawJobs });
+
+		const defaultPoll = createPollContext({
+			params: {
+				boardSlug: 'grafanalabs',
+				filters: { keyword: 'kubernetes, designer' },
+			},
+			httpRequest,
+			mode: 'manual',
+		});
+		const defaultRes = await trigger.poll.call(defaultPoll.context);
+		expect(defaultRes).not.toBeNull();
+		expect(defaultRes![0].map((i) => i.json.id)).toEqual(['1002']);
+
+		const descPoll = createPollContext({
+			params: {
+				boardSlug: 'grafanalabs',
+				filters: { keyword: 'kubernetes, designer', searchDescriptions: true },
+			},
+			httpRequest,
+			mode: 'manual',
+		});
+		const descRes = await trigger.poll.call(descPoll.context);
+		expect(descRes).not.toBeNull();
+		expect(descRes![0].map((i) => i.json.id)).toEqual(['1001', '1002']);
 	});
 });

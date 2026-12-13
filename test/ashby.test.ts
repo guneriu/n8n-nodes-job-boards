@@ -417,15 +417,31 @@ describe('AshbyJobs node', () => {
 		]);
 	});
 
-	it('filters by keyword matching descriptionPlain and descriptionHtml', async () => {
+	it('ignores descriptionPlain/descriptionHtml by default (searchDescriptions: false) and matches them when searchDescriptions: true', async () => {
 		const httpRequest = vi.fn().mockResolvedValue({ jobs: SAMPLE_JOBS });
+
+		// Default (searchDescriptions omitted / false): description-only keywords return 0 matches
+		const { context: defaultCtx } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: 'n8n',
+				simplify: true,
+				filters: { keyword: 'kubernetes, figma' },
+			},
+			httpRequest,
+		});
+		const [defaultResults] = await node.execute.call(defaultCtx);
+		expect(defaultResults).toHaveLength(0);
+
+		// Opt-in searchDescriptions: true matches descriptionPlain and descriptionHtml
 		const { context: plainCtx } = createExecuteContext({
 			params: {
 				resource: 'job',
 				operation: 'getAll',
 				jobBoardName: 'n8n',
 				simplify: true,
-				filters: { keyword: 'kubernetes' },
+				filters: { keyword: 'kubernetes', searchDescriptions: true },
 			},
 			httpRequest,
 		});
@@ -440,7 +456,7 @@ describe('AshbyJobs node', () => {
 				operation: 'getAll',
 				jobBoardName: 'n8n',
 				simplify: true,
-				filters: { keyword: 'figma' },
+				filters: { keyword: 'figma', searchDescriptions: true },
 			},
 			httpRequest,
 		});
@@ -448,6 +464,63 @@ describe('AshbyJobs node', () => {
 		const [htmlResults] = await node.execute.call(htmlCtx);
 		expect(htmlResults).toHaveLength(1);
 		expect(htmlResults[0].json.id).toBe('job-2');
+	});
+
+	it('caps results at 50 by default (returnAll: false), respects top-level limit, and returns all when returnAll: true', async () => {
+		const sixtyJobs: AshbyJob[] = Array.from({ length: 60 }, (_, idx) => ({
+			id: `bulk-${idx + 1}`,
+			title: `Engineer ${idx + 1}`,
+			location: 'Remote',
+			isRemote: true,
+			department: 'Engineering',
+		}));
+		const httpRequest = vi.fn().mockResolvedValue({ jobs: sixtyJobs });
+
+		// Default returnAll: false + no limit -> defaults to 50
+		const { context: defaultCtx } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: 'n8n',
+				simplify: true,
+				filters: {},
+			},
+			httpRequest,
+		});
+		const [defaultResults] = await node.execute.call(defaultCtx);
+		expect(defaultResults).toHaveLength(50);
+
+		// Explicit top-level limit
+		const { context: limitCtx } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: 'n8n',
+				simplify: true,
+				returnAll: false,
+				limit: 2,
+				filters: {},
+			},
+			httpRequest,
+		});
+		const [limitResults] = await node.execute.call(limitCtx);
+		expect(limitResults).toHaveLength(2);
+		expect(limitResults.map((r) => r.json.id)).toEqual(['bulk-1', 'bulk-2']);
+
+		// returnAll: true returns all 60 jobs even if filters.limit is present
+		const { context: allCtx } = createExecuteContext({
+			params: {
+				resource: 'job',
+				operation: 'getAll',
+				jobBoardName: 'n8n',
+				simplify: true,
+				returnAll: true,
+				filters: { limit: 5 },
+			},
+			httpRequest,
+		});
+		const [allResults] = await node.execute.call(allCtx);
+		expect(allResults).toHaveLength(60);
 	});
 
 	it('gets a single job by ID and throws when not found', async () => {
@@ -503,7 +576,9 @@ describe('AshbyJobs node', () => {
 		});
 
 		await expect(node.execute.call(context)).rejects.toThrow(NodeApiError);
-		await expect(node.execute.call(context)).rejects.toThrow(/invalid-board-xyz/);
+		await expect(node.execute.call(context)).rejects.toThrow(
+			/Ashby job board "invalid-board-xyz" was not found \(HTTP 404\)\. This company may use another ATS \(e\.g\. Greenhouse\) or a different slug — do not retry the same slug\./,
+		);
 	});
 
 	it('returns error item instead of throwing when continueOnFail is enabled', async () => {
@@ -632,5 +707,37 @@ describe('AshbyJobsTrigger node', () => {
 		expect(result?.[0]).toHaveLength(2);
 		expect(result?.[0].map((item) => item.json.id)).toEqual(['job-1', 'job-3']);
 		expect(staticData.seenIds).toEqual(['n8n:job-1']);
+	});
+
+	it('respects searchDescriptions in trigger filters (off by default, matches descriptions when true)', async () => {
+		const httpRequest = vi.fn().mockResolvedValue({ jobs: SAMPLE_JOBS });
+
+		const { context: defaultCtx } = createPollContext({
+			params: {
+				jobBoardName: 'n8n',
+				simplify: true,
+				filters: { keyword: 'kubernetes' },
+			},
+			httpRequest,
+			staticData: {},
+			mode: 'trigger',
+		});
+		const defaultResult = await trigger.poll.call(defaultCtx);
+		expect(defaultResult).toBeNull();
+
+		const { context: optInCtx } = createPollContext({
+			params: {
+				jobBoardName: 'n8n',
+				simplify: true,
+				filters: { keyword: 'kubernetes', searchDescriptions: true },
+			},
+			httpRequest,
+			staticData: {},
+			mode: 'trigger',
+		});
+		const optInResult = await trigger.poll.call(optInCtx);
+		expect(optInResult).not.toBeNull();
+		expect(optInResult?.[0]).toHaveLength(1);
+		expect(optInResult?.[0][0].json.id).toBe('job-1');
 	});
 });

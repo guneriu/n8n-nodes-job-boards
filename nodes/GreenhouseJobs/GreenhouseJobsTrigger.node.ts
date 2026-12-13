@@ -24,6 +24,7 @@ interface GreenhouseTriggerFilterParams {
 	location?: string;
 	department?: string;
 	remoteOnly?: boolean;
+	searchDescriptions?: boolean;
 	limit?: number;
 	ignoreBoardErrors?: boolean;
 }
@@ -131,6 +132,14 @@ export class GreenhouseJobsTrigger implements INodeType {
 						default: false,
 						description: 'Whether to emit only jobs detected as remote',
 					},
+					{
+						displayName: 'Search Descriptions',
+						name: 'searchDescriptions',
+						type: 'boolean',
+						default: false,
+						description:
+							'Whether to also match Keywords against full job descriptions (off by default to avoid boilerplate false positives)',
+					},
 				],
 			},
 		],
@@ -154,6 +163,7 @@ export class GreenhouseJobsTrigger implements INodeType {
 		const location = filters.location ?? (this.getNodeParameter('location', '') as string);
 		const department = filters.department ?? (this.getNodeParameter('department', '') as string);
 		const remoteOnly = filters.remoteOnly === true;
+		const searchDescriptions = filters.searchDescriptions === true;
 		const limit = filters.limit ?? (this.getNodeParameter('limit', 0) as number);
 		const ignoreBoardErrors =
 			typeof filters.ignoreBoardErrors === 'boolean'
@@ -188,7 +198,7 @@ export class GreenhouseJobsTrigger implements INodeType {
 
 		const matchingJobs = filterJobs(
 			normalizedJobs,
-			{ keyword, excludeKeywords, location, department, remoteOnly },
+			{ keyword, excludeKeywords, location, department, remoteOnly, searchDescriptions },
 			(job) => rawByNormalized.get(job)?.content,
 			(job) => getGreenhouseOfficeLocations(rawByNormalized.get(job)),
 		);

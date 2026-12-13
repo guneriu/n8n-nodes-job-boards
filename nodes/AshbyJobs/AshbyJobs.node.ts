@@ -6,6 +6,7 @@ import type {
 	INodeTypeDescription,
 } from 'n8n-workflow';
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
+import type { JobFilterOptions } from '../shared/types';
 import {
 	extractFilterOptions,
 	extractIgnoreBoardErrors,
@@ -86,7 +87,7 @@ export class AshbyJobs implements INodeType {
 					},
 				},
 				description:
-					'Single Ashby board slug or comma-separated list of board slugs from https://jobs.ashbyhq.com/{jobBoardName} (case-sensitive, e.g. DeepL)',
+					'Public Ashby board slug(s) from https://jobs.ashbyhq.com/{jobBoardName} (case-sensitive, e.g. DeepL). When searching multiple companies, always pass all slugs together in ONE comma-separated call (e.g. "n8n, openai, linear") instead of calling once per company.',
 			},
 			{
 				displayName: 'Job Board Name',
@@ -131,6 +132,36 @@ export class AshbyJobs implements INodeType {
 				},
 				description:
 					'Whether to return a simplified normalized job object instead of the raw Ashby API payload',
+			},
+			{
+				displayName: 'Return All',
+				name: 'returnAll',
+				type: 'boolean',
+				default: false,
+				displayOptions: {
+					show: {
+						resource: ['job'],
+						operation: ['getAll'],
+					},
+				},
+				description: 'Whether to return all results or only up to a given limit',
+			},
+			{
+				displayName: 'Limit',
+				name: 'limit',
+				type: 'number',
+				default: 50,
+				typeOptions: {
+					minValue: 1,
+				},
+				displayOptions: {
+					show: {
+						resource: ['job'],
+						operation: ['getAll'],
+						returnAll: [false],
+					},
+				},
+				description: 'Max number of results to return',
 			},
 			{
 				displayName: 'Filters',
@@ -178,17 +209,7 @@ export class AshbyJobs implements INodeType {
 						default: '',
 						placeholder: 'e.g. Staff, Principal, Platform, SRE',
 						description:
-							'Comma-separated keywords (case-insensitive OR match against job title, department, location, and description)',
-					},
-					{
-						displayName: 'Limit',
-						name: 'limit',
-						type: 'number',
-						typeOptions: {
-							minValue: 1,
-						},
-						default: 50,
-						description: 'Max number of results to return',
+							'Comma-separated case-insensitive OR keywords matched against job title, department, and location (e.g. "Staff, Principal, SRE"). Keep concise; avoid clearing all filters to fetch an entire board.',
 					},
 					{
 						displayName: 'Locations',
@@ -205,6 +226,14 @@ export class AshbyJobs implements INodeType {
 						type: 'boolean',
 						default: false,
 						description: 'Whether to return only remote jobs',
+					},
+					{
+						displayName: 'Search Descriptions',
+						name: 'searchDescriptions',
+						type: 'boolean',
+						default: false,
+						description:
+							'Whether to also match Keywords against full job descriptions (off by default to avoid boilerplate false positives)',
 					},
 				],
 			},
@@ -252,7 +281,17 @@ export class AshbyJobs implements INodeType {
 
 				if (resource === 'job' && operation === 'getAll') {
 					const rawFilters = this.getNodeParameter('filters', i, {}) as IDataObject;
-					const filterOptions = extractFilterOptions(rawFilters);
+					const returnAll = this.getNodeParameter('returnAll', i, false) as boolean;
+					const limit = returnAll
+						? undefined
+						: ((this.getNodeParameter('limit', i, undefined) as number | undefined) ??
+							(rawFilters as { limit?: number }).limit ??
+							50);
+					const filterOptions: JobFilterOptions = {
+						...extractFilterOptions(rawFilters),
+						limit,
+						searchDescriptions: rawFilters.searchDescriptions === true,
+					};
 					const ignoreBoardErrors = extractIgnoreBoardErrors(rawFilters);
 					const allEntries = await fetchAshbyBoardsJobs(
 						this,

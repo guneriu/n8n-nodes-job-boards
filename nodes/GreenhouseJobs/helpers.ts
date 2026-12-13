@@ -184,9 +184,8 @@ export function toGreenhouseError(
 		}
 
 		return new NodeApiError(node, errorPayload, {
-			message: `Greenhouse board "${context.boardToken}" was not found (404)`,
-			description:
-				'Verify that the Board Token matches the company slug in https://boards.greenhouse.io/{boardToken}.',
+			message: `Greenhouse job board "${context.boardToken}" was not found (HTTP 404). This company may use another ATS (e.g. Ashby) or a different token — do not retry the same token.`,
+			description: `Greenhouse job board "${context.boardToken}" was not found (HTTP 404). This company may use another ATS (e.g. Ashby) or a different token — do not retry the same token.`,
 			httpCode: '404',
 			itemIndex: context.itemIndex,
 		});

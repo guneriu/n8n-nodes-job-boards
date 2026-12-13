@@ -87,11 +87,47 @@ describe('filterJobs', () => {
 		expect(filterJobs(sampleJobs, {})).toHaveLength(5);
 	});
 
-	it('filters by single keyword case-insensitively across title, content, department, and location', () => {
+	it('filters by single keyword case-insensitively across title, department, and location by default', () => {
 		expect(filterJobs(sampleJobs, { keyword: 'AGENTIC' }).map((j) => j.id)).toEqual(['1']);
-		expect(filterJobs(sampleJobs, { keyword: 'observability' }).map((j) => j.id)).toEqual(['3']);
 		expect(filterJobs(sampleJobs, { keyword: 'design' }).map((j) => j.id)).toEqual(['2']);
 		expect(filterJobs(sampleJobs, { keyword: 'london' }).map((j) => j.id)).toEqual(['4']);
+	});
+
+	it('ignores description content and extraSearchText when searchDescriptions is omitted or false', () => {
+		expect(filterJobs(sampleJobs, { keyword: 'observability' })).toEqual([]);
+		expect(
+			filterJobs(sampleJobs, { keyword: 'observability', searchDescriptions: false }),
+		).toEqual([]);
+
+		const byExtraTextWhenDisabled = filterJobs(
+			sampleJobs,
+			{ keyword: 'rust, kubernetes', searchDescriptions: false },
+			(job) => (job.id === '3' ? 'Bonus experience with Rust and Kubernetes' : ''),
+		);
+		expect(byExtraTextWhenDisabled).toEqual([]);
+
+		const byExtraLocWhenDisabled = filterJobs(
+			sampleJobs,
+			{ keyword: 'munich', searchDescriptions: false },
+			undefined,
+			(job) => (job.id === '2' ? ['Munich, Germany'] : []),
+		);
+		expect(byExtraLocWhenDisabled.map((j) => j.id)).toEqual(['2']);
+	});
+
+	it('matches description content and extraSearchText when searchDescriptions is true', () => {
+		expect(
+			filterJobs(sampleJobs, { keyword: 'observability', searchDescriptions: true }).map(
+				(j) => j.id,
+			),
+		).toEqual(['3']);
+
+		const byExtraText = filterJobs(
+			sampleJobs,
+			{ keyword: 'rust, kubernetes', searchDescriptions: true },
+			(job) => (job.id === '3' ? 'Bonus experience with Rust and Kubernetes' : ''),
+		);
+		expect(byExtraText.map((j) => j.id)).toEqual(['3']);
 	});
 
 	it('supports comma-separated multi-keyword OR matching', () => {
@@ -100,12 +136,7 @@ describe('filterJobs', () => {
 		);
 	});
 
-	it('includes extra searchable text and extra locations in keyword matching', () => {
-		const byText = filterJobs(sampleJobs, { keyword: 'rust, kubernetes' }, (job) =>
-			job.id === '3' ? 'Bonus experience with Rust and Kubernetes' : '',
-		);
-		expect(byText.map((j) => j.id)).toEqual(['3']);
-
+	it('includes extra locations in keyword matching', () => {
 		const byExtraLoc = filterJobs(
 			sampleJobs,
 			{ keyword: 'munich' },
@@ -115,20 +146,26 @@ describe('filterJobs', () => {
 		expect(byExtraLoc.map((j) => j.id)).toEqual(['2']);
 	});
 
-	it('excludes jobs matching any comma-separated excludeKeywords in title, content, or extra search text', () => {
+	it('excludes jobs matching any comma-separated excludeKeywords in title, content, or extra search text even when searchDescriptions is false', () => {
 		expect(
-			filterJobs(sampleJobs, { keyword: 'platform', excludeKeywords: 'intern, working student' }).map(
-				(j) => j.id,
-			),
+			filterJobs(sampleJobs, {
+				keyword: 'platform',
+				excludeKeywords: 'intern, working student',
+				searchDescriptions: false,
+			}).map((j) => j.id),
 		).toEqual(['1']);
 
 		expect(
-			filterJobs(sampleJobs, { excludeKeywords: 'C1 German, INTERN' }).map((j) => j.id),
+			filterJobs(sampleJobs, { excludeKeywords: 'C1 German, INTERN', searchDescriptions: false }).map(
+				(j) => j.id,
+			),
 		).toEqual(['1', '2', '3']);
 
 		expect(
-			filterJobs(sampleJobs, { excludeKeywords: 'clearance' }, (job) =>
-				job.id === '3' ? 'Requires security clearance' : '',
+			filterJobs(
+				sampleJobs,
+				{ excludeKeywords: 'clearance', searchDescriptions: false },
+				(job) => (job.id === '3' ? 'Requires security clearance' : ''),
 			).map((j) => j.id),
 		).toEqual(['1', '2', '4', '5']);
 	});
@@ -166,10 +203,23 @@ describe('filterJobs', () => {
 		expect(filterJobs(sampleJobs, { remoteOnly: false })).toHaveLength(5);
 	});
 
-	it('applies limit after filtering', () => {
+	it('applies limit after filtering and coerces numeric string limits safely', () => {
 		expect(filterJobs(sampleJobs, { remoteOnly: true, limit: 1 }).map((j) => j.id)).toEqual(['1']);
 		expect(filterJobs(sampleJobs, { limit: 2 }).map((j) => j.id)).toEqual(['1', '2']);
 		expect(filterJobs(sampleJobs, { limit: 0 })).toHaveLength(5);
+		expect(filterJobs(sampleJobs, { limit: '2' as unknown as number }).map((j) => j.id)).toEqual([
+			'1',
+			'2',
+		]);
+		expect(filterJobs(sampleJobs, { limit: '2.9' as unknown as number }).map((j) => j.id)).toEqual([
+			'1',
+			'2',
+		]);
+		expect(filterJobs(sampleJobs, { limit: '' as unknown as number })).toHaveLength(5);
+		expect(filterJobs(sampleJobs, { limit: '0' as unknown as number })).toHaveLength(5);
+		expect(filterJobs(sampleJobs, { limit: '-1' as unknown as number })).toHaveLength(5);
+		expect(filterJobs(sampleJobs, { limit: 'abc' as unknown as number })).toHaveLength(5);
+		expect(filterJobs(sampleJobs, { limit: null as unknown as number })).toHaveLength(5);
 	});
 
 	it('ignores whitespace-only and comma-only filter strings', () => {

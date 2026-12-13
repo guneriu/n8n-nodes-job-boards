@@ -47,8 +47,14 @@ export function parseBoardList(input: string, options: ParseBoardListOptions = {
  * Filters job items client-side by comma-separated keywords (OR), excludeKeywords (NOT),
  * locations (OR), departments (OR), remote status, and limit.
  *
+ * By default (`searchDescriptions` false/omitted), `keyword` matches `title`, `department`,
+ * `location`, and `extraLocations` only. When `searchDescriptions` is `true`, `content` and
+ * `extraSearchText` are also searched. `excludeKeywords` always matches `title`, `content`,
+ * and `extraSearchText` regardless of `searchDescriptions`.
+ *
  * Optional `getExtraSearchText` allows callers to include raw fields (e.g. HTML/plain descriptions)
- * in keyword and excludeKeywords matching without mutating normalized job objects.
+ * in `excludeKeywords` matching (and `keyword` matching when `searchDescriptions` is `true`)
+ * without mutating normalized job objects.
  * Optional `getExtraLocations` allows callers to include secondary locations (e.g. Ashby
  * `secondaryLocations` or Greenhouse `offices`) in location and keyword matching.
  */
@@ -63,10 +69,10 @@ export function filterJobs<T extends FilterableJob>(
 	const locationTerms = parseCsvTerms(options.location).map((term) => term.toLowerCase());
 	const departmentTerms = parseCsvTerms(options.department).map((term) => term.toLowerCase());
 	const remoteOnly = options.remoteOnly === true;
+	const searchDescriptions = options.searchDescriptions === true;
+	const parsedLimit = Number(options.limit);
 	const limit =
-		typeof options.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0
-			? Math.floor(options.limit)
-			: undefined;
+		Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.floor(parsedLimit) : undefined;
 
 	const filtered = jobs.filter((job) => {
 		if (remoteOnly && job.isRemote !== true) {
@@ -96,11 +102,14 @@ export function filterJobs<T extends FilterableJob>(
 			}
 		}
 
-		const needsText = keywordTerms.length > 0 || excludeTerms.length > 0;
-		if (needsText) {
-			const extraSearchText = getExtraSearchText ? (getExtraSearchText(job) ?? '') : '';
+		const needsExcludeText = excludeTerms.length > 0;
+		const needsKeywordText = keywordTerms.length > 0;
+		if (needsExcludeText || needsKeywordText) {
+			const needsExtraSearchText = needsExcludeText || (searchDescriptions && needsKeywordText);
+			const extraSearchText =
+				needsExtraSearchText && getExtraSearchText ? (getExtraSearchText(job) ?? '') : '';
 
-			if (excludeTerms.length > 0) {
+			if (needsExcludeText) {
 				const excludeHaystack = [job.title, job.content ?? '', extraSearchText]
 					.join(' ')
 					.toLowerCase();
@@ -109,17 +118,17 @@ export function filterJobs<T extends FilterableJob>(
 				}
 			}
 
-			if (keywordTerms.length > 0) {
-				const haystack = [
+			if (needsKeywordText) {
+				const haystackParts = [
 					job.title,
-					job.content ?? '',
 					job.department ?? '',
 					job.location ?? '',
 					...extraLocations,
-					extraSearchText,
-				]
-					.join(' ')
-					.toLowerCase();
+				];
+				if (searchDescriptions) {
+					haystackParts.push(job.content ?? '', extraSearchText);
+				}
+				const haystack = haystackParts.join(' ').toLowerCase();
 
 				if (!keywordTerms.some((term) => haystack.includes(term))) {
 					return false;

@@ -117,6 +117,14 @@ export class AshbyJobsTrigger implements INodeType {
 						default: false,
 						description: 'Whether to return only remote jobs',
 					},
+					{
+						displayName: 'Search Descriptions',
+						name: 'searchDescriptions',
+						type: 'boolean',
+						default: false,
+						description:
+							'Whether to also match Keywords against full job descriptions (off by default to avoid boilerplate false positives)',
+					},
 				],
 			},
 			{
@@ -145,7 +153,10 @@ export class AshbyJobsTrigger implements INodeType {
 			options.includeCompensation ?? (this.getNodeParameter('includeCompensation', true) as boolean);
 		const simplify = this.getNodeParameter('simplify', true) as boolean;
 		const rawFilters = this.getNodeParameter('filters', {}) as IDataObject;
-		const filterOptions = extractFilterOptions(rawFilters);
+		const filterOptions = {
+			...extractFilterOptions(rawFilters),
+			searchDescriptions: rawFilters.searchDescriptions === true,
+		};
 		const ignoreBoardErrors = extractIgnoreBoardErrors(rawFilters);
 		const { limit, ...matchFilters } = filterOptions;
 

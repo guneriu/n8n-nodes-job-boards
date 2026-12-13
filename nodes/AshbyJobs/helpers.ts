@@ -175,6 +175,7 @@ export function extractFilterOptions(filters: IDataObject | undefined): JobFilte
 		location: typeof filters.location === 'string' ? filters.location : undefined,
 		department: typeof filters.department === 'string' ? filters.department : undefined,
 		remoteOnly: filters.remoteOnly === true,
+		searchDescriptions: filters.searchDescriptions === true,
 		limit: typeof filters.limit === 'number' ? filters.limit : undefined,
 	};
 }
@@ -230,9 +231,9 @@ export function throwAshbyApiError(
 
 	if (statusCode === 404) {
 		throw new NodeApiError(node, error as JsonObject, {
-			message: `Ashby job board "${jobBoardName}" was not found (HTTP 404)`,
+			message: `Ashby job board "${jobBoardName}" was not found (HTTP 404). This company may use another ATS (e.g. Greenhouse) or a different slug — do not retry the same slug.`,
 			description:
-				'Check that the Job Board Name matches a valid public Ashby board slug (e.g. "n8n", "linear", "notion", "DeepL").',
+				'Check that the Job Board Name matches a valid public Ashby board slug (e.g. "n8n", "linear", "notion", "DeepL"), or try another ATS provider such as Greenhouse.',
 			httpCode: '404',
 			itemIndex,
 		});
