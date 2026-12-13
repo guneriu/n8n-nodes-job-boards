@@ -192,8 +192,8 @@ describe('GreenhouseJobs node', () => {
 			params: {
 				resource: 'job',
 				operation: 'getAll',
-				boardToken: 'grafanalabs',
-				includeContent: true,
+				boardSlug: 'grafanalabs',
+				options: { includeContent: true },
 				simplify: true,
 			},
 			httpRequest,
@@ -217,8 +217,8 @@ describe('GreenhouseJobs node', () => {
 			params: {
 				resource: 'job',
 				operation: 'getAll',
-				boardToken: 'grafanalabs',
-				includeContent: false,
+				boardSlug: 'grafanalabs',
+				options: { includeContent: false },
 				simplify: false,
 			},
 			httpRequest,
@@ -251,7 +251,7 @@ describe('GreenhouseJobs node', () => {
 			params: {
 				resource: 'job',
 				operation: 'getAll',
-				boardToken: ' grafanalabs, mozilla , GRAFANALABS , ',
+				boardSlug: ' grafanalabs, mozilla , GRAFANALABS , ',
 				filters: {
 					limit: 3,
 				},
@@ -285,7 +285,7 @@ describe('GreenhouseJobs node', () => {
 			params: {
 				resource: 'job',
 				operation: 'getAll',
-				boardToken: 'bad-board, grafanalabs',
+				boardSlug: 'bad-board, grafanalabs',
 			},
 			httpRequest,
 		});
@@ -300,7 +300,7 @@ describe('GreenhouseJobs node', () => {
 			params: {
 				resource: 'job',
 				operation: 'getAll',
-				boardToken: 'bad-board, grafanalabs',
+				boardSlug: 'bad-board, grafanalabs',
 				filters: {
 					ignoreBoardErrors: false,
 				},
@@ -320,7 +320,7 @@ describe('GreenhouseJobs node', () => {
 			params: {
 				resource: 'job',
 				operation: 'getAll',
-				boardToken: 'grafanalabs',
+				boardSlug: 'grafanalabs',
 				filters: {
 					keyword: 'kubernetes, designer',
 				},
@@ -335,7 +335,7 @@ describe('GreenhouseJobs node', () => {
 			params: {
 				resource: 'job',
 				operation: 'getAll',
-				boardToken: 'grafanalabs',
+				boardSlug: 'grafanalabs',
 				filters: {
 					excludeKeywords: 'designer, intern',
 				},
@@ -350,7 +350,7 @@ describe('GreenhouseJobs node', () => {
 			params: {
 				resource: 'job',
 				operation: 'getAll',
-				boardToken: 'grafanalabs',
+				boardSlug: 'grafanalabs',
 				filters: {
 					location: 'new york, manchester',
 				},
@@ -365,7 +365,7 @@ describe('GreenhouseJobs node', () => {
 			params: {
 				resource: 'job',
 				operation: 'getAll',
-				boardToken: 'grafanalabs',
+				boardSlug: 'grafanalabs',
 				filters: {
 					department: 'design, core engineering',
 					limit: 1,
@@ -381,7 +381,7 @@ describe('GreenhouseJobs node', () => {
 			params: {
 				resource: 'job',
 				operation: 'getAll',
-				boardToken: 'grafanalabs',
+				boardSlug: 'grafanalabs',
 				filters: {
 					remoteOnly: true,
 				},
@@ -399,7 +399,7 @@ describe('GreenhouseJobs node', () => {
 			params: {
 				resource: 'job',
 				operation: 'get',
-				boardToken: 'my board',
+				boardSlug: 'my board',
 				jobId: '1001',
 				simplify: true,
 			},
@@ -417,7 +417,7 @@ describe('GreenhouseJobs node', () => {
 			params: {
 				resource: 'job',
 				operation: 'get',
-				boardToken: 'grafanalabs',
+				boardSlug: 'grafanalabs',
 				jobId: '1001',
 				simplify: false,
 			},
@@ -437,7 +437,7 @@ describe('GreenhouseJobs node', () => {
 			params: {
 				resource: 'board',
 				operation: 'getDepartments',
-				boardToken: 'grafanalabs',
+				boardSlug: 'grafanalabs',
 			},
 			httpRequest,
 		});
@@ -453,7 +453,7 @@ describe('GreenhouseJobs node', () => {
 			params: {
 				resource: 'board',
 				operation: 'getOffices',
-				boardToken: 'grafanalabs',
+				boardSlug: 'grafanalabs',
 			},
 			httpRequest,
 		});
@@ -476,7 +476,7 @@ describe('GreenhouseJobs node', () => {
 			params: {
 				resource: 'job',
 				operation: 'getAll',
-				boardToken: 'does-not-exist',
+				boardSlug: 'does-not-exist',
 			},
 			httpRequest,
 		});
@@ -488,7 +488,7 @@ describe('GreenhouseJobs node', () => {
 			params: {
 				resource: 'job',
 				operation: 'get',
-				boardToken: 'grafanalabs',
+				boardSlug: 'grafanalabs',
 				jobId: '999999',
 			},
 			httpRequest,
@@ -509,12 +509,12 @@ describe('GreenhouseJobs node', () => {
 				{
 					resource: 'job',
 					operation: 'getAll',
-					boardToken: 'bad-board',
+					boardSlug: 'bad-board',
 				},
 				{
 					resource: 'job',
 					operation: 'getAll',
-					boardToken: 'grafanalabs',
+					boardSlug: 'grafanalabs',
 				},
 			],
 			httpRequest,
@@ -537,7 +537,7 @@ describe('GreenhouseJobsTrigger node', () => {
 		const httpRequest = vi.fn().mockResolvedValue({ jobs: sampleRawJobs.slice(0, 2) });
 		const { context, staticData } = createPollContext({
 			params: {
-				boardToken: 'grafanalabs',
+				boardSlug: 'grafanalabs',
 				simplify: true,
 			},
 			httpRequest,
@@ -565,7 +565,7 @@ describe('GreenhouseJobsTrigger node', () => {
 
 		// Poll 1: both grafanalabs:1001 and mozilla:1001 should be emitted
 		const poll1 = createPollContext({
-			params: { boardToken: 'grafanalabs, mozilla', simplify: true },
+			params: { boardSlug: 'grafanalabs, mozilla', simplify: true },
 			httpRequest,
 			staticData,
 		});
@@ -589,7 +589,7 @@ describe('GreenhouseJobsTrigger node', () => {
 		});
 
 		const poll2 = createPollContext({
-			params: { boardToken: 'grafanalabs, mozilla', simplify: true },
+			params: { boardSlug: 'grafanalabs, mozilla', simplify: true },
 			httpRequest,
 			staticData,
 		});
@@ -606,7 +606,7 @@ describe('GreenhouseJobsTrigger node', () => {
 	it('returns null when no new jobs are found', async () => {
 		const httpRequest = vi.fn().mockResolvedValue({ jobs: sampleRawJobs.slice(0, 2) });
 		const { context, staticData } = createPollContext({
-			params: { boardToken: 'grafanalabs', simplify: true },
+			params: { boardSlug: 'grafanalabs', simplify: true },
 			httpRequest,
 			staticData: { seenIds: ['grafanalabs:1001', 'grafanalabs:1002'] },
 		});
@@ -627,7 +627,7 @@ describe('GreenhouseJobsTrigger node', () => {
 
 		const { context, staticData } = createPollContext({
 			params: {
-				boardToken: 'bad-board, mozilla',
+				boardSlug: 'bad-board, mozilla',
 				simplify: true,
 				filters: {
 					excludeKeywords: 'working student',
@@ -647,7 +647,7 @@ describe('GreenhouseJobsTrigger node', () => {
 		const httpRequest = vi.fn().mockResolvedValue({ jobs: sampleRawJobs });
 		const { context, staticData } = createPollContext({
 			params: {
-				boardToken: 'grafanalabs',
+				boardSlug: 'grafanalabs',
 				simplify: true,
 				filters: {
 					department: 'engineering',
@@ -669,7 +669,7 @@ describe('GreenhouseJobsTrigger node', () => {
 		const notFoundError = Object.assign(new Error('Not Found'), { statusCode: 404 });
 		const httpRequest = vi.fn().mockRejectedValue(notFoundError);
 		const { context } = createPollContext({
-			params: { boardToken: 'missing-board' },
+			params: { boardSlug: 'missing-board' },
 			httpRequest,
 		});
 

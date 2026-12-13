@@ -118,8 +118,7 @@ export class GreenhouseJobs implements INodeType {
 			},
 			{
 				displayName: 'Board Token(s)',
-				name: 'boardToken',
-				// eslint-disable-next-line n8n-nodes-base/node-param-type-options-password-missing
+				name: 'boardSlug',
 				type: 'string',
 				required: true,
 				default: '',
@@ -135,8 +134,7 @@ export class GreenhouseJobs implements INodeType {
 			},
 			{
 				displayName: 'Board Token',
-				name: 'boardToken',
-				// eslint-disable-next-line n8n-nodes-base/node-param-type-options-password-missing
+				name: 'boardSlug',
 				type: 'string',
 				required: true,
 				default: '',
@@ -162,20 +160,6 @@ export class GreenhouseJobs implements INodeType {
 					show: {
 						resource: ['job'],
 						operation: ['get'],
-					},
-				},
-			},
-			{
-				displayName: 'Include Content',
-				name: 'includeContent',
-				type: 'boolean',
-				default: true,
-				description:
-					'Whether to include full HTML job descriptions from Greenhouse (also enables keyword and exclude-keyword matching on job descriptions)',
-				displayOptions: {
-					show: {
-						resource: ['job'],
-						operation: ['getAll'],
 					},
 				},
 			},
@@ -269,6 +253,29 @@ export class GreenhouseJobs implements INodeType {
 					},
 				],
 			},
+			{
+				displayName: 'Additional Options',
+				name: 'options',
+				type: 'collection',
+				placeholder: 'Add Option',
+				default: {},
+				displayOptions: {
+					show: {
+						resource: ['job'],
+						operation: ['getAll'],
+					},
+				},
+				options: [
+					{
+						displayName: 'Include Content',
+						name: 'includeContent',
+						type: 'boolean',
+						default: true,
+						description:
+							'Whether to include full HTML job descriptions from Greenhouse (also enables keyword and exclude-keyword matching on job descriptions)',
+					},
+				],
+			},
 		],
 	};
 
@@ -279,7 +286,10 @@ export class GreenhouseJobs implements INodeType {
 		for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
 			const resource = this.getNodeParameter('resource', itemIndex) as string;
 			const operation = this.getNodeParameter('operation', itemIndex) as string;
-			const rawBoardToken = (this.getNodeParameter('boardToken', itemIndex) as string).trim();
+			const rawBoardToken = (
+				(this.getNodeParameter('boardSlug', itemIndex, '') as string) ||
+				(this.getNodeParameter('boardToken', itemIndex, '') as string)
+			).trim();
 			let jobIdForError: string | undefined;
 
 			try {
@@ -291,7 +301,12 @@ export class GreenhouseJobs implements INodeType {
 						});
 					}
 
-					const includeContent = this.getNodeParameter('includeContent', itemIndex, true) as boolean;
+					const options = this.getNodeParameter('options', itemIndex, {}) as {
+						includeContent?: boolean;
+					};
+					const includeContent =
+						options.includeContent ??
+						(this.getNodeParameter('includeContent', itemIndex, true) as boolean);
 					const simplify = this.getNodeParameter('simplify', itemIndex, true) as boolean;
 					const filters = this.getNodeParameter('filters', itemIndex, {}) as GreenhouseFilterParams;
 

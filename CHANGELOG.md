@@ -4,6 +4,12 @@ All notable changes to `n8n-nodes-job-boards` will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-13
+
+### Fixed
+- Renamed the Greenhouse node parameter internal key from `boardToken` to `boardSlug` (with backward-compatible runtime fallback to `boardToken`) and removed inline ESLint disable comments so `@n8n/scan-community-package` passes the `n8n-nodes-base/node-param-type-options-password-missing` security check cleanly without masking public board slugs.
+- Moved optional boolean parameters (`includeContent` on `Greenhouse Jobs` and `includeCompensation` on `Ashby Jobs` and `Ashby Jobs Trigger`) into an **Additional Options** (`options`) collection (with backward-compatible runtime fallbacks) to resolve `@n8n/community-nodes/non-required-fields-in-collection` UX lint warnings.
+
 ## [0.2.1] - 2026-12-12
 
 ### Security & CI

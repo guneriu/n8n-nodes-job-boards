@@ -218,7 +218,7 @@ describe('AshbyJobs node', () => {
 				resource: 'job',
 				operation: 'getAll',
 				jobBoardName: 'n8n',
-				includeCompensation: true,
+				options: { includeCompensation: true },
 				simplify: true,
 				filters: {},
 			},
@@ -250,7 +250,7 @@ describe('AshbyJobs node', () => {
 				resource: 'job',
 				operation: 'getAll',
 				jobBoardName: 'n8n',
-				includeCompensation: false,
+				options: { includeCompensation: false },
 				simplify: false,
 				filters: {},
 			},
@@ -284,7 +284,7 @@ describe('AshbyJobs node', () => {
 				resource: 'job',
 				operation: 'getAll',
 				jobBoardName: ' n8n, DeepL , n8n , ',
-				includeCompensation: true,
+				options: { includeCompensation: true },
 				simplify: true,
 				filters: { limit: 4 },
 			},
@@ -539,7 +539,7 @@ describe('AshbyJobsTrigger node', () => {
 		const { context } = createPollContext({
 			params: {
 				jobBoardName: 'n8n',
-				includeCompensation: true,
+				options: { includeCompensation: true },
 				simplify: true,
 				filters: {},
 			},
@@ -570,7 +570,7 @@ describe('AshbyJobsTrigger node', () => {
 		const { context } = createPollContext({
 			params: {
 				jobBoardName: 'n8n, DeepL',
-				includeCompensation: true,
+				options: { includeCompensation: true },
 				simplify: true,
 				filters: {},
 			},
@@ -596,7 +596,7 @@ describe('AshbyJobsTrigger node', () => {
 		const { context } = createPollContext({
 			params: {
 				jobBoardName: 'n8n',
-				includeCompensation: true,
+				options: { includeCompensation: true },
 				simplify: true,
 				filters: {},
 			},
@@ -617,7 +617,7 @@ describe('AshbyJobsTrigger node', () => {
 		const { context } = createPollContext({
 			params: {
 				jobBoardName: 'n8n',
-				includeCompensation: true,
+				options: { includeCompensation: true },
 				simplify: true,
 				filters: { remoteOnly: true, limit: 2 },
 			},

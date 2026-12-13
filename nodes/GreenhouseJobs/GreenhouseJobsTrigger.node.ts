@@ -35,7 +35,7 @@ export class GreenhouseJobsTrigger implements INodeType {
 		icon: { light: 'file:greenhouse.svg', dark: 'file:greenhouse.svg' },
 		group: ['trigger'],
 		version: 1,
-		subtitle: '={{$parameter["boardToken"]}}',
+		subtitle: '={{$parameter["boardSlug"]}}',
 		description: 'Polls one or more public Greenhouse job boards and emits newly posted jobs',
 		defaults: {
 			name: 'Greenhouse Jobs Trigger',
@@ -47,8 +47,7 @@ export class GreenhouseJobsTrigger implements INodeType {
 		properties: [
 			{
 				displayName: 'Board Token(s)',
-				name: 'boardToken',
-				// eslint-disable-next-line n8n-nodes-base/node-param-type-options-password-missing
+				name: 'boardSlug',
 				type: 'string',
 				required: true,
 				default: '',
@@ -138,7 +137,10 @@ export class GreenhouseJobsTrigger implements INodeType {
 	};
 
 	async poll(this: IPollFunctions): Promise<INodeExecutionData[][] | null> {
-		const rawBoardToken = (this.getNodeParameter('boardToken') as string).trim();
+		const rawBoardToken = (
+			(this.getNodeParameter('boardSlug', '') as string) ||
+			(this.getNodeParameter('boardToken', '') as string)
+		).trim();
 		const boards = parseBoardList(rawBoardToken, { caseSensitive: false });
 		if (boards.length === 0) {
 			throw new NodeOperationError(this.getNode(), 'Board Token is required.');

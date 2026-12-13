@@ -119,19 +119,6 @@ export class AshbyJobs implements INodeType {
 				description: 'The unique ID of the Ashby job posting to retrieve',
 			},
 			{
-				displayName: 'Include Compensation',
-				name: 'includeCompensation',
-				type: 'boolean',
-				default: true,
-				displayOptions: {
-					show: {
-						resource: ['job'],
-						operation: ['getAll', 'get'],
-					},
-				},
-				description: 'Whether to include compensation details in the Ashby API response',
-			},
-			{
 				displayName: 'Simplify',
 				name: 'simplify',
 				type: 'boolean',
@@ -221,6 +208,28 @@ export class AshbyJobs implements INodeType {
 					},
 				],
 			},
+			{
+				displayName: 'Additional Options',
+				name: 'options',
+				type: 'collection',
+				placeholder: 'Add Option',
+				default: {},
+				displayOptions: {
+					show: {
+						resource: ['job'],
+						operation: ['getAll', 'get'],
+					},
+				},
+				options: [
+					{
+						displayName: 'Include Compensation',
+						name: 'includeCompensation',
+						type: 'boolean',
+						default: true,
+						description: 'Whether to include compensation details in the Ashby API response',
+					},
+				],
+			},
 		],
 	};
 
@@ -233,7 +242,12 @@ export class AshbyJobs implements INodeType {
 				const resource = this.getNodeParameter('resource', i) as string;
 				const operation = this.getNodeParameter('operation', i) as string;
 				const jobBoardName = this.getNodeParameter('jobBoardName', i) as string;
-				const includeCompensation = this.getNodeParameter('includeCompensation', i, true) as boolean;
+				const options = this.getNodeParameter('options', i, {}) as {
+					includeCompensation?: boolean;
+				};
+				const includeCompensation =
+					options.includeCompensation ??
+					(this.getNodeParameter('includeCompensation', i, true) as boolean);
 				const simplify = this.getNodeParameter('simplify', i, true) as boolean;
 
 				if (resource === 'job' && operation === 'getAll') {

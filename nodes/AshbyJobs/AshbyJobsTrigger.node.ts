@@ -42,13 +42,6 @@ export class AshbyJobsTrigger implements INodeType {
 					'Single Ashby board slug or comma-separated list of board slugs from https://jobs.ashbyhq.com/{jobBoardName} (case-sensitive, e.g. DeepL)',
 			},
 			{
-				displayName: 'Include Compensation',
-				name: 'includeCompensation',
-				type: 'boolean',
-				default: true,
-				description: 'Whether to include compensation details in the Ashby API response',
-			},
-			{
 				displayName: 'Simplify',
 				name: 'simplify',
 				type: 'boolean',
@@ -126,12 +119,30 @@ export class AshbyJobsTrigger implements INodeType {
 					},
 				],
 			},
+			{
+				displayName: 'Additional Options',
+				name: 'options',
+				type: 'collection',
+				placeholder: 'Add Option',
+				default: {},
+				options: [
+					{
+						displayName: 'Include Compensation',
+						name: 'includeCompensation',
+						type: 'boolean',
+						default: true,
+						description: 'Whether to include compensation details in the Ashby API response',
+					},
+				],
+			},
 		],
 	};
 
 	async poll(this: IPollFunctions): Promise<INodeExecutionData[][] | null> {
 		const rawBoardNames = this.getNodeParameter('jobBoardName') as string;
-		const includeCompensation = this.getNodeParameter('includeCompensation', true) as boolean;
+		const options = this.getNodeParameter('options', {}) as { includeCompensation?: boolean };
+		const includeCompensation =
+			options.includeCompensation ?? (this.getNodeParameter('includeCompensation', true) as boolean);
 		const simplify = this.getNodeParameter('simplify', true) as boolean;
 		const rawFilters = this.getNodeParameter('filters', {}) as IDataObject;
 		const filterOptions = extractFilterOptions(rawFilters);
