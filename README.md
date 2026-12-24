@@ -168,6 +168,18 @@ Schedule Trigger (Daily)
 
 Configure **Keywords** (`Staff, Principal, Platform`), **Exclude Keywords** (`Intern, Working Student`), and **Locations** (`Berlin, Germany, Remote`) directly inside each job board node, then merge and deliver.
 
+### Test deduplication before sending alerts
+
+After **Merge** (Append), set **Remove Duplicates** to **Remove Items Repeated Within Current Input**. Choose **Selected Fields** and enter `url` in **Fields To Compare**. Two openings can share a title, and IDs come from different boards. This removes exact URL repeats within one run. It won't suppress alerts across scheduled runs.
+
+To check the comparison without sending messages, try this in a separate manual workflow:
+
+1. Use **HTTP Request** to GET one page from the free US sample from The [Jobs API](https://thejobsapi.com/) at `https://api.thejobsapi.com/v1/demo/jobs?limit=100` (no credentials).
+2. **Split Out** the `jobs` field. Append the same items twice with **Merge**, then run **Remove Duplicates** with the settings above.
+3. Check that each distinct posting URL appears once. Try comparing `title` instead to see whether any different openings would be dropped.
+
+The sample rotates daily. Use it for testing the downstream steps only.
+
 ### Real Public Boards to Try
 
 You can test the nodes immediately with any company that uses public Greenhouse or Ashby boards:
